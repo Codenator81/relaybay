@@ -628,7 +628,7 @@ Write a new version of a project document (base_version 0 creates it). If it cha
 | `body` | string | yes | Markdown: the whole document, or with `section` that section (starting with its heading to rename it, or just the text under it). |
 | `reason` | string | yes | What changed and why, one line. |
 | `base_version` | integer | yes | The version you read (doc_get shows it); 0 creates the document. |
-| `section` | string or null | no | Replace only this section (its anchor). |
+| `section` | string or null | no | Replace only this section (its anchor). It spans the sections under it: a text that leaves them out is refused. |
 | `title` | string or null | no | Title; default: the first '# ' heading. |
 | `kind` | string or null | no | spec, status, task, brief, runbook, adr, retro or your own (default doc). |
 | `source_url` | string or null | no | http(s) link when the document lives in a repository: the board links there and later writes need force; '-' unlinks. |
