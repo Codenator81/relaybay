@@ -12,6 +12,7 @@ from relaybay.db import repo
 from relaybay.db.connection import connect
 from relaybay.domain import memory as mem
 from relaybay.domain.errors import ConflictError, NotFoundError, ValidationError
+from relaybay.mcp_server import format as fmt
 from relaybay.security import csrf_token
 from relaybay.service import Service
 from tests.conftest import BASE, LiveServer, run_in_app
@@ -187,6 +188,12 @@ async def test_decision_supersede_chain(svc: Service) -> None:
     assert {d.id for d in found} == {first.id, second.id}
     _, task_only = await svc.list_decisions("acme-shop", task=task.key, include_superseded=True)
     assert [d.id for d in task_only] == [first.id]
+    # An empty filtered answer names the filter, not the project (#285).
+    proj = await svc.get_project("demo-api")  # it has a decision of its own
+    empty = fmt.decisions(proj, [], None, "demo-api-404")
+    assert empty.startswith("No decisions for demo-api-404") and "may have others" in empty
+    assert fmt.decisions(proj, [], None) == "No decisions in demo-api."
+    assert fmt.decisions(proj, task_only, None, task.key).startswith(f"# Decisions of {task.key}")
     snapshot = await svc.snapshot("acme-shop")
     assert [d.id for d in snapshot.decisions] == [second.id]
     added = [e for e in await svc.events_since(0, "acme-shop") if e.kind == "decision.added"]

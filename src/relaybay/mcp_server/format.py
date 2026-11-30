@@ -612,11 +612,17 @@ def decision_entry(d: Decision) -> str:
     return decision_line(d) + (f" ({'; '.join(extra)})" if extra else "")
 
 
-def decisions(project: Project, items: list[Decision], query: str | None) -> str:
+def decisions(
+    project: Project, items: list[Decision], query: str | None, task: str | None = None
+) -> str:
+    what = f" matching {query!r}" if query else ""
     if not items:
-        what = f" matching {query!r}" if query else ""
+        if task:  # the filter is named: the project itself may well have decisions
+            return (
+                f"No decisions{what} for {task} (filtered by task; {project.slug} may have others)."
+            )
         return f"No decisions{what} in {project.slug}."
-    head = f"# Decisions of {project.slug}" + (f" matching {query!r}" if query else "")
+    head = f"# Decisions of {task or project.slug}{what}"
     return "\n".join([head, *(decision_entry(d) for d in items)])
 
 

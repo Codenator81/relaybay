@@ -197,8 +197,8 @@ def coordinator_instructions(rules: Rules) -> str:
             "Catch up: portfolio_digest (the whole board), project_digest (one project),"
             " events_since (what changed); task_list and task_get for cards.",
             "New work: task_create(bind=false) with an area and a description, then start a"
-            " session with the card key in its prompt (the launch binds it); task_bind_session"
-            " rebinds a card.",
+            " session with the card key in the first line of its prompt (the launch binds it);"
+            " task_bind_session rebinds a card.",
             "Plans: plan_get and plan_accept a draft; an addition is plan_step_add. Decisions:"
             " decision_add, decision_list.",
             "Backlog: backlog_list, backlog_update to triage, backlog_add for your own findings."

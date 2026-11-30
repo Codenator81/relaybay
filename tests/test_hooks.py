@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
-from relaybay import hook_client
+from relaybay import hook_client, machine_setup
 from relaybay.domain.hooks import folder_name, parse_hook
 from relaybay.service import Service
 from tests.conftest import run_in_app
@@ -227,6 +227,27 @@ async def test_exact_link_from_hook_session_wins_over_the_folder_guess(service: 
     assert (await service.get_task(task.key)).session_status == "waiting"
 
 
+async def test_a_write_that_changes_nothing_still_links_the_hook_session(
+    service: Service,
+) -> None:
+    """#275: an unchanged next_step (or an unchanged document) with hook_session links it."""
+    await service.upsert_project("acme-shop", repo_path=CWD)
+    task = await service.create_task("acme-shop", "Checkout", stage="dev", next_step="Pay")
+    same = await service.update_task(
+        task.key, {"next_step": "Pay"}, session=DESKTOP_A, hook_session=CC_A
+    )
+    assert same.version == task.version  # nothing written to the card
+    [row] = [r.session for r in await service.list_sessions() if r.session.cc_session_id == CC_A]
+    assert row.external_id == DESKTOP_A and row.cc_exact
+
+    await service.update_document("acme-shop", "notes", "# Notes\nA.", "first", 0)
+    await service.update_document(
+        "acme-shop", "notes", "# Notes\nA.", "same", 1, session=DESKTOP_B, hook_session=CC_B
+    )
+    [row] = [r.session for r in await service.list_sessions() if r.session.cc_session_id == CC_B]
+    assert row.external_id == DESKTOP_B and row.cc_exact
+
+
 async def test_exact_link_through_an_alias_and_report_add(service: Service) -> None:
     from relaybay.service import collect_notes
 
@@ -278,6 +299,9 @@ async def test_a_new_name_with_the_own_hook_id_is_that_desktop_session(service: 
 
     first, second = await db.list_reports(service._r, task.id, 5)
     assert first.session_id == second.session_id is not None
+    # The write names its caller, as it named itself, inside that session (#286).
+    authors = {r.author for r in (first, second)}
+    assert authors == {DESKTOP_A, f"checkout context test (in {DESKTOP_A})"}
     # A name the board already knows keeps its own row, and the warning stays.
     other = await service.create_task("acme-shop", "Payment", session="payment-dev")
     with collect_notes() as notes:
@@ -526,7 +550,9 @@ def test_hook_command_against_stopped_and_running_server(live_server, tmp_path: 
     started = time.monotonic()
     result = subprocess.run(down, input=start, capture_output=True, timeout=30, check=False)
     assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
-    assert time.monotonic() - started < 5  # interpreter start included
+    # The contract is Claude Code's own limit on the command; the client's budget is checked
+    # in-process elsewhere. A cold Windows runner took 7.1 s to start the interpreter (#273).
+    assert time.monotonic() - started < machine_setup.COMMAND_TIMEOUT
 
     up = [*args, "--url", f"{server.url}/hooks/claude-code"]
     result = subprocess.run(up, input=start, capture_output=True, timeout=30, check=False)
@@ -755,6 +781,26 @@ async def coordinator_with_cards(service: Service, *titles: str) -> list[Any]:
         await service.create_task("acme-shop", title, stage="dev", session=DESKTOP_A)
         for title in titles
     ]
+
+
+async def test_a_launch_binds_the_card_of_its_first_line_when_it_names_others(
+    service: Service,
+) -> None:
+    """#276: the prompt names other open cards as context; its first line names the card."""
+    task, other, third = await coordinator_with_cards(service, "Incubator", "Roles", "Helper")
+    prompt = (
+        f"\n{task.key}: build the incubator method.\n"
+        f"Merge points with {other.key} and {third.key} are listed in the spec."
+    )
+    await service.record_hook(launch({"prompt": prompt, "cwd": CWD}))
+    assert (await service.get_task(task.key)).session_external_id == DESKTOP_B
+    assert (await service.get_task(other.key)).session_external_id == DESKTOP_A
+    assert (await launches(service))[-1]["card"] == task.key
+
+    # Two cards in the first line (or none there) still bind nothing.
+    both = f"{other.key} and {third.key}: compare them.\nAlso see {task.key}."
+    await service.record_hook(launch({"title": "Compare", "prompt": both}, child=DESKTOP_C))
+    assert (await launches(service))[-1]["unbound"] == "3 open cards named"
 
 
 async def test_a_launch_naming_one_open_card_binds_the_new_session(service: Service) -> None:

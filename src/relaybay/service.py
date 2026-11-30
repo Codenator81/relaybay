@@ -105,6 +105,7 @@ from relaybay.domain.hooks import (
     HookEvent,
     folder_name,
     launch_card_keys,
+    launch_lead_keys,
     parse_hook,
     parse_launched_session,
     parse_message_recipient,
@@ -1829,7 +1830,9 @@ class Service:
             f"Note: hook_session {held.cc_session_id} is {held.name}'s; that session was used,"
             f" not a new one named {name!r}."
         )
-        return held
+        # The write is that session's (its card, its comments), but its author is the caller as
+        # it named itself: another thread of the same desktop session is not that session (#286).
+        return dataclasses.replace(held, name=f"{name} (in {held.name})"[:NAME_MAX])
 
     async def _resolve_session(self, tx: _Tx, value: str, title: str | None) -> Session | None:
         title = _clean_text(title, "session_title", NAME_MAX)
@@ -2366,9 +2369,11 @@ class Service:
         """A `session.launched` event: the session that started another and the new one's desktop
         id. The new desktop session exists from here (`launched_by` names the starter). When the
         start tool's input names exactly one open card, the new session is bound to it
-        (`bound_by` `launch`) and the card's previous binding ends as `handed_over`; the event
-        names the card or why none was bound. Only card keys are read from the input, and nothing
-        of it is kept. A replayed hook adds a second row and binds nothing new."""
+        (`bound_by` `launch`) and the card's previous binding ends as `handed_over`; of several
+        open cards, the one named alone in a first line (the title, the prompt's first line) is
+        bound. The event names the card or why none was bound. Only card keys are read from the
+        input, and nothing of it is kept. A replayed hook adds a second row and binds nothing
+        new."""
         async with self._tx() as tx:
             slugs = [p.slug for p in await repo.list_projects(tx.conn)]
             keys = launch_card_keys(payload, slugs)
@@ -2377,6 +2382,12 @@ class Service:
                 task = await repo.get_task_by_key(tx.conn, key)
                 if task is not None and task.stage != Stage.DONE:
                     cards.append(task)
+            if len(cards) > 1:
+                # Other cards named as context (#276): the one in a first line is the launch's.
+                lead = launch_lead_keys(payload, slugs)
+                leading = [t for t in cards if t.key.lower() in lead]
+                if len(leading) == 1:
+                    cards = leading
             known = await repo.get_session_by_external_id(tx.conn, child)
             started = await self._resolve_session(tx, child, None)
             assert started is not None
@@ -4840,6 +4851,8 @@ class Service:
         if "deploy_notes" in diff and "deploy_done" not in clean and task.deploy_done:
             diff["deploy_done"] = False  # changed notes are a deploy not carried out yet
         if not diff and not any(links.values()):
+            if hook_session:  # a write that changes nothing still links the caller (#275)
+                await self._session(tx, session, session_title, hook_session)
             return Saved(task, [])
         agent = diff.get("stage") == Stage.DONE and default_actor not in BOARD_ACTORS
         if agent:
@@ -6803,6 +6816,9 @@ class Service:
         new_bytes = doc_index.splice(data, current, new)
         if new_bytes == data:
             _note(f"{found.slug} is unchanged; it stays at version {found.version}.")
+            if hook_session:  # still links the caller (#275)
+                async with self._tx() as tx:
+                    await self._session(tx, session, session_title, hook_session)
             return found
         if len(new_bytes) > doc_index.FILE_MAX_BYTES:
             raise ValidationError(
@@ -7118,6 +7134,8 @@ class Service:
                 found.source_url,
             ):
                 _note(f"{found.slug} is unchanged; it stays at version {found.version}.")
+                if hook_session:  # still links the caller (#275)
+                    await self._session(tx, session, session_title, hook_session)
                 return found
             sess = await self._session(tx, session, session_title, hook_session)
             actor = sess.name if sess else default_actor

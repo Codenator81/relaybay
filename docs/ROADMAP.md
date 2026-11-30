@@ -276,6 +276,13 @@ Not planned: project managers and a Managers page (the owner, 2026-11-16).
 |---|---|---|
 | Chosen areas as coloured chips with a remove cross in the board filter and the task form | done | [0029](design/0029-several-areas-per-card.md) |
 
+## 0.19.2 — safe section writes and session identity fixes (released 2026-11-30)
+
+| Item | Status | Design |
+|---|---|---|
+| `doc_update` by section refuses a write that would drop the sections under it | done | [SPEC §8](SPEC.md#spec-memory-docs) |
+| A launch binds the card named in the first line of its prompt; a no-op write links its hook session; a write names its own caller inside a desktop session; `decision_list` names its task filter when empty; card chips as wide as their text | done | [SPEC](SPEC.md#spec-hooks-launch-bind) |
+
 ## 1.0
 
 Stable MCP contract, complete documentation, a migration path from earlier versions, tested on three

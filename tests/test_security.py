@@ -38,6 +38,27 @@ def test_bad_host_is_refused(client: TestClient) -> None:
     assert client.get("/healthz", headers={"Host": "[::1]:8765"}).status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/mcp"),
+        ("GET", "/api/projects"),
+        ("POST", "/hooks/claude-code"),
+        ("GET", "/"),
+        ("POST", "/login"),
+    ],
+)
+def test_dns_rebinding_host_is_refused_with_a_valid_token(
+    client: TestClient, token: str, method: str, path: str
+) -> None:
+    """A page that rebinds its own name to 127.0.0.1 sends its name as Host (and no foreign
+    Origin on a same-origin call): refused before the token, the cookie or the route."""
+    client.get(f"/login?token={token}", follow_redirects=False)  # the board's cookie too
+    headers = {"Host": "attacker.example:8765", "Authorization": f"Bearer {token}"}
+    response = client.request(method, path, headers=headers, json={})
+    assert (response.status_code, response.text) == (403, "Host not allowed")
+
+
 def test_bad_origin_is_refused(client: TestClient, token: str) -> None:
     auth = {"Authorization": f"Bearer {token}"}
     evil = {**auth, "Origin": "http://evil.example"}

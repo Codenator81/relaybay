@@ -9,7 +9,7 @@ sessions report through MCP tools and Claude Code hooks, the owner reads, answer
 accepts on the board, and relaybay starts no agent ([design
 0025](design/0025-board-with-the-desktop.md)).
 
-Version covered: `0.19.1`. Anchors of the form `#spec-…` are stable and may be
+Version covered: `0.19.2`. Anchors of the form `#spec-…` are stable and may be
 linked from code, issues and other documents.
 
 Contents:
@@ -794,7 +794,8 @@ pause opens a gap until the next mark (code: domain/timelog.py:span_of).
 
 **Decision.** A short text recorded for a project (scope `project`) or one of its tasks (scope
 `task`) with `decided_by`, a structured source and two time axes; shown in the project snapshot
-and in `task_get` (current ones only), listed and searched with `decision_list`. A newer decision
+and in `task_get` (current ones only), listed and searched with `decision_list` (an empty answer
+filtered by `task` says `No decisions for <key>`, not that the project has none). A newer decision
 can supersede an older one, which stays in history ([§8](#spec-memory-decisions)).
 
 <a id="spec-rules-concept"></a>
@@ -1879,7 +1880,10 @@ not inside a longer word or slug (`x-acme-shop-4` and `acme-shop-4b` name nothin
 Exactly one open card left, bound to nobody, to the starter or to the started session: the new
 session is bound to it (`task_session.bound_by` `launch`, `task.session_bound` with `how: launch`
 and the starter as actor), and the starter's binding on it ends with `unbound_reason`
-`handed_over`. Nothing is bound when no open card is named, when several are, when the card is
+`handed_over`. Several open cards named, of which exactly one is named in a first line (the
+first non-blank line of a string of the input: its title, the first line of its prompt): that
+one is the card, the others are context. Nothing is bound when no open card is named, when
+several are and the first lines do not name exactly one of them, when the card is
 bound to any other session (live, ended, or one without hooks: it is not the starter's to hand
 over), when the started session is not new to this launch (a desktop session the board met more
 than 10 minutes before the launch that has a live exact hook link, or one another session
@@ -1919,7 +1923,10 @@ and cannot hand over its window's card. Who started the tool is otherwise not ch
    write succeeds and its response gets `Warning: hook_session <id> belongs to another session
    (<name>); not relinked.` A readable `session` name the board has never seen, passed with a
    hook id exactly linked to a live desktop session, is that desktop session (a launched session
-   that does not know its `local_` id): no new row, no warning. `task_bind_session` never links a hook id (the caller may be binding
+   that does not know its `local_` id): no new row, no warning; the write's author (the report's,
+   the event's actor) is `<name> (in <session name>)`, so another thread of that desktop session
+   is told apart. A write that changes nothing (an unchanged field, an unchanged document) links
+   the hook id all the same. `task_bind_session` never links a hook id (the caller may be binding
    another session); it answers with a note when one is passed. A bare Claude Code id passed as
    `session` that the hooks know (exactly linked, or the hooks' own row) resolves to that session
    with the note `Note: <id> is the hook session id of <name>; that session was used. …`, instead of
@@ -2101,7 +2108,7 @@ plan and the reminder counts as sent.
 
 <a id="spec-hooks-wake"></a>
 
-**Wake-up hook (opt-in; verified with Claude Code 2.1.309).** With
+**Wake-up hook (opt-in; verified with Claude Code 2.1.330).** With
 `relaybay setup --apply --wake`, `Stop` also runs `<python> -I -m relaybay.hook_client --url
 <base>/hooks/claude-code/wait --token-file <data dir>/token --wait` as a command hook with
 `"asyncRewake": true` and a 1800 s timeout. Claude Code runs it in the background; it posts the
@@ -2783,7 +2790,14 @@ name, and the alias survives a reworded heading. An alias equal to another secti
 ignored. With `section`, the new text replaces that section: starting with a heading it replaces
 the heading too, otherwise only the text under it. Only the section's own lines change: the blank
 lines that end it (and, for text without a heading, those right under the heading) stay as they
-were, so a section replaced by its own text leaves the body byte for byte. With `lines` (`a-b`,
+were, so a section replaced by its own text leaves the body byte for byte. A section spans the
+sections under it (a title `#` section spans the whole document), so a section write whose
+result has fewer headings than before is refused (`ValidationError` naming the section, what it
+spans and the headings it would drop) and nothing is written, for database and file documents
+alike: send the section with the sections under it, write one of them by its own anchor, use
+`lines`, or write the whole document to remove sections. Only the number of headings is
+compared, so a renamed heading passes, and so does a text that drops some headings while adding
+as many new ones. With `lines` (`a-b`,
 1-based, inclusive) and `expected` (their text as read), only those lines are replaced (`body` `-`
 removes them) when they still read as `expected`, both compared without trailing blank lines;
 otherwise the answer is a conflict with their current text. A replacement keeps the range's

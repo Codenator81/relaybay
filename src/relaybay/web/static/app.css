@@ -792,6 +792,8 @@ a.badge.tracker:hover { text-decoration: underline; }
   text-decoration: none;
 }
 .chip.approval-chip:hover { text-decoration: underline; }
+/* A chip placed straight in the card's grid is as wide as its text, not the card (#272). */
+.card > .chip { justify-self: start; max-width: 100%; }
 /* A card with agent replies the owner has not read yet. */
 .chip.replies-chip {
   padding: 1px 8px;
@@ -801,7 +803,6 @@ a.badge.tracker:hover { text-decoration: underline; }
   font-size: 12px;
   font-weight: 600;
   text-decoration: none;
-  justify-self: start; /* a grid item of the card: as wide as its text */
 }
 .chip.replies-chip:hover { text-decoration: underline; }
 .card-next.stale { color: var(--muted); }
