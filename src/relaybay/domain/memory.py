@@ -403,7 +403,29 @@ def replace_section(body: str, anchor: str, text: str) -> str:
         while gap < len(under) and not under[gap].strip():
             gap += 1
         new = [old[0], *(under[:gap] if new else []), *new]
-    return "\n".join([*lines[: section.start], *new, *tail, *lines[section.end :]])
+    result = "\n".join([*lines[: section.start], *new, *tail, *lines[section.end :]])
+    _refuse_dropped_sections(body, result, section)
+    return result
+
+
+def _refuse_dropped_sections(body: str, result: str, section: Section) -> None:
+    """A section spans the sections under it, so a section write whose text leaves them out
+    would delete them (a title anchor spans the whole document): refused, nothing written."""
+    before = sections(body)
+    after = sections(result)
+    if len(after) >= len(before):
+        return
+    left = {s.anchor for s in after}
+    gone = [s.anchor for s in before if s.start != section.start and s.anchor not in left]
+    under = [s.anchor for s in before if section.start < s.start < section.end]
+    raise ValidationError(
+        f"Section {section.anchor!r} spans {len(under)} section(s) under it"
+        f" ({', '.join(under[:10]) or 'none'}); the text sent would drop"
+        f" {len(before) - len(after)} heading(s) ({', '.join(gone[:10]) or 'renamed'}), so"
+        " nothing was written. Send the section with the sections under it, write a section"
+        " under it by its own anchor, or change only some lines with lines + expected; to"
+        " remove sections on purpose, write the whole document."
+    )
 
 
 def parse_lines(value: str, total: int) -> tuple[int, int]:

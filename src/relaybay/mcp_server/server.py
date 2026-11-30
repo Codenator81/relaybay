@@ -1818,7 +1818,11 @@ def build_mcp(
             Field(description="The version you read (doc_get shows it); 0 creates the document."),
         ],
         section: Annotated[
-            str | None, Field(description="Replace only this section (its anchor).")
+            str | None,
+            Field(
+                description="Replace only this section (its anchor). It spans the sections"
+                " under it: a text that leaves them out is refused."
+            ),
         ] = None,
         title: Annotated[
             str | None, Field(description="Title; default: the first '# ' heading.")

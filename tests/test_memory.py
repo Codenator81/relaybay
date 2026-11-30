@@ -106,10 +106,14 @@ async def test_document_versions_sections_and_conflicts(svc: Service) -> None:
     with pytest.raises(ConflictError, match="version 1, not 0"):
         await svc.update_document("acme-shop", "spec", "x", "again", 0)
 
-    second = await svc.update_document(
-        "acme-shop", "spec", "Partial payments up to 100%.", "Limit", 1, section="gift-cards"
-    )
+    with pytest.raises(ValidationError, match="would drop 1 heading"):  # its ### Refunds
+        await svc.update_document(
+            "acme-shop", "spec", "Partial payments up to 100%.", "Limit", 1, section="gift-cards"
+        )
+    limit = "Partial payments up to 100%.\n\n### Refunds\nBack to the card."
+    second = await svc.update_document("acme-shop", "spec", limit, "Limit", 1, section="gift-cards")
     assert second.version == 2 and "## Gift cards\nPartial payments up to 100%." in second.body
+    assert "### Refunds\nBack to the card." in second.body
     with pytest.raises(ConflictError) as stale:
         await svc.update_document("acme-shop", "spec", "x", "stale", 1, section="checkout")
     message = str(stale.value)

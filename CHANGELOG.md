@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `doc_update` with `section` no longer deletes the sections under it: a section spans the headings below it (a title anchor spans the whole document), so a text that leaves them out used to replace them all. Such a write is now refused with the sections it would drop, for database and file documents alike, and nothing is written.
+
 ## [0.19.1] - 2026-11-27
 
 ### Changed
