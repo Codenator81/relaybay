@@ -399,6 +399,8 @@ everything else in one command ([troubleshooting](https://codenator81.github.io/
   and MCP filter by any of them; saved filters sit under Board in the sidebar.
 - **0.19.1, a one-row board header** — the filters behind one Filters button, chosen areas as
   coloured chips with a cross, the card form's areas as a tag input.
+- **0.19.2, safe section writes** — a section write that would drop the sections under it is
+  refused; a launch binds the card on its prompt's first line; session identity fixes.
 - **1.0** — a stable MCP contract, complete documentation, a migration path, tested on three
   operating systems.
 

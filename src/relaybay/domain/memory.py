@@ -423,8 +423,8 @@ def _refuse_dropped_sections(body: str, result: str, section: Section) -> None:
         f" ({', '.join(under[:10]) or 'none'}); the text sent would drop"
         f" {len(before) - len(after)} heading(s) ({', '.join(gone[:10]) or 'renamed'}), so"
         " nothing was written. Send the section with the sections under it, write a section"
-        " under it by its own anchor, or change only some lines with lines + expected; to"
-        " remove sections on purpose, write the whole document."
+        " under it by its own anchor, or change only some lines (doc_update lines +"
+        " expected); to remove sections on purpose, edit the whole document."
     )
 
 

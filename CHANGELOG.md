@@ -7,9 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-11-30
+
 ### Fixed
 
 - `doc_update` with `section` no longer deletes the sections under it: a section spans the headings below it (a title anchor spans the whole document), so a text that leaves them out used to replace them all. Such a write is now refused with the sections it would drop, for database and file documents alike, and nothing is written.
+- A desktop session started for a card binds to it even when its prompt names other open cards as context: of several open cards named, the one named alone in a first line (the start tool's title, the first line of its prompt) is the card. Before, such a launch bound nothing and the card showed "No session" while the session worked on it.
+- A write that changes nothing (an unchanged `task_update` field, an unchanged document) with `hook_session` links that hook session all the same, so owner comments reach a fresh terminal session from its first write.
+- A write whose readable `session` name is new to the board but whose `hook_session` belongs to a live desktop session stays that session's, and its author is now `<name> (in <session>)` instead of the desktop session alone, so another thread of the same desktop session is told apart.
+- `decision_list` filtered by `task` answers `No decisions for <key>` when that card has none, instead of `No decisions in <project>`, which read as if the project had none.
+- Board cards: every chip placed straight in the card (approval waits, inspect-only, cancelled, blocked by) is as wide as its text instead of the card.
+- Tests: the hook command's timing check uses Claude Code's own command limit, so a slow Windows runner no longer fails it; DNS rebinding (a foreign `Host` with a valid token or cookie) is covered for `/mcp`, `/api`, `/hooks`, the board and `/login`.
 
 ## [0.19.1] - 2026-11-27
 
@@ -1271,7 +1279,8 @@ image), with Claude Code hooks for live session status, working rules served to 
 - A long session title no longer widens a card past its column: the session badge shrinks with an
   ellipsis and shows the full title on hover.
 
-[Unreleased]: https://github.com/Codenator81/relaybay/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/Codenator81/relaybay/compare/v0.19.2...HEAD
+[0.19.2]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.2
 [0.19.1]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.1
 [0.19.0]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.0
 [0.18.1]: https://github.com/Codenator81/relaybay/releases/tag/v0.18.1

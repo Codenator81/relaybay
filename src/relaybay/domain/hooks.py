@@ -201,6 +201,17 @@ def launch_card_keys(payload: Any, slugs: list[str]) -> set[str]:
     """The card keys (`<slug>-<number>` of a project in `slugs`, lowercase) named anywhere in the
     strings of a launch tool's input (`LAUNCH_TOOLS`, `PostToolUse`), whatever its fields are
     called: the same bounded walk as for the answer. Nothing of the text is kept."""
+    return _launch_keys(payload, slugs, lead=False)
+
+
+def launch_lead_keys(payload: Any, slugs: list[str]) -> set[str]:
+    """The card keys named in the first non-blank line of each string of a launch tool's input
+    (its title, the first line of its prompt): the card the launch is for, when the rest of the
+    text names other cards as context."""
+    return _launch_keys(payload, slugs, lead=True)
+
+
+def _launch_keys(payload: Any, slugs: list[str], *, lead: bool) -> set[str]:
     if not slugs or not isinstance(payload, dict):
         return set()
     if payload.get("hook_event_name") != "PostToolUse":
@@ -209,6 +220,8 @@ def launch_card_keys(payload: Any, slugs: list[str]) -> set[str]:
         return set()
     texts: list[str] = []
     _strings(payload.get("tool_input"), texts, [LAUNCH_TEXT_MAX])
+    if lead:
+        texts = [next((line for line in t.splitlines() if line.strip()), "") for t in texts]
     names = "|".join(re.escape(s) for s in sorted(set(slugs), key=len, reverse=True))
     # Not inside a longer word or slug: `x-acme-shop-12` names no card of `acme-shop`.
     pattern = re.compile(rf"(?<![\w-])({names})-(\d{{1,9}})(?!\w)", re.IGNORECASE)

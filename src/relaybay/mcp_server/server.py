@@ -1309,7 +1309,7 @@ def build_mcp(
                 limit=limit,
             )
         )
-        return fmt.decisions(proj, items, query)
+        return fmt.decisions(proj, items, query, (task or "").strip() or None)
 
     @write
     async def memory_add(
