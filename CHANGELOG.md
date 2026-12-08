@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-08
+
 ### Changed
 
 - A card plan holds up to 500 steps instead of 30, so a long plan is never shown as a short one. A longer `plan_set`, or a `plan_step_add` to a full plan, is refused whole with the step count and nothing is saved; the `plan_set` description tells agents to list every step and never squeeze a longer plan into fewer.
@@ -1283,7 +1285,8 @@ image), with Claude Code hooks for live session status, working rules served to 
 - A long session title no longer widens a card past its column: the session badge shrinks with an
   ellipsis and shows the full title on hover.
 
-[Unreleased]: https://github.com/Codenator81/relaybay/compare/v0.19.2...HEAD
+[Unreleased]: https://github.com/Codenator81/relaybay/compare/v0.19.3...HEAD
+[0.19.3]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.3
 [0.19.2]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.2
 [0.19.1]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.1
 [0.19.0]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.0
