@@ -401,6 +401,8 @@ everything else in one command ([troubleshooting](https://codenator81.github.io/
   coloured chips with a cross, the card form's areas as a tag input.
 - **0.19.2, safe section writes** — a section write that would drop the sections under it is
   refused; a launch binds the card on its prompt's first line; session identity fixes.
+- **0.19.3, long plans** — a card plan holds up to 500 steps; a longer one is refused whole,
+  never cut.
 - **1.0** — a stable MCP contract, complete documentation, a migration path, tested on three
   operating systems.
 

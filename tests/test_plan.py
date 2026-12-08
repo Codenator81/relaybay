@@ -211,10 +211,24 @@ async def test_plan_set_validates_its_input(service: Service) -> None:
         ("not a list", "must be a list"),
         ([{"title": ""}], "needs a title"),
         ([{"title": "x", "why": "y"}], "title and details"),
-        ([{"title": "x"}] * 31, "at most 30"),
+        ([{"title": f"s{i}"} for i in range(501)], "at most 500 steps; this one has 501"),
     ):
         with pytest.raises(ValidationError, match=message):
             await service.set_plan(key, bad)
+
+
+async def test_plan_holds_500_steps_and_refuses_more_whole(service: Service) -> None:
+    key = await planned(service)
+    steps = [{"title": f"Step {i}"} for i in range(1, 501)]
+    task, plan, _ = await service.set_plan(key, steps)
+    assert len(plan.steps) == 500 and task.plan_total == 500
+    assert plan.steps[-1].title == "Step 500"
+    with pytest.raises(ValidationError, match="this one is full"):
+        await service.add_plan_step(key, "Step 501", reason="more work")
+    with pytest.raises(ValidationError, match="Nothing was saved"):
+        await service.set_plan(key, [*steps, {"title": "Step 501"}])
+    _, plan, _ = await service.plan(key)
+    assert len(plan.steps) == 500  # a refused write keeps the plan whole, never cut
 
 
 async def test_accepted_plan_turns_draft_only_when_titles_or_order_change(

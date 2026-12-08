@@ -9,7 +9,7 @@ from relaybay.domain.errors import ValidationError
 
 PLAN_STATUSES = ("draft", "accepted")
 STEP_STATUSES = ("pending", "in_progress", "done", "blocked")
-PLAN_STEPS_MAX = 30
+PLAN_STEPS_MAX = 500
 STEP_TITLE_MAX = 200
 STEP_DETAILS_MAX = 2000
 OUTCOME_MAX = 300

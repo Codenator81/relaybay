@@ -19,7 +19,7 @@ sessions report through MCP tools and Claude Code hooks, the owner reads, answer
 accepts on the board, and relaybay starts no agent ([design
 0025](design/0025-board-with-the-desktop.md)).
 
-Version covered: `0.19.2`. Anchors of the form `#spec-…` are stable and may be
+Version covered: `0.19.3`. Anchors of the form `#spec-…` are stable and may be
 linked from code, issues and other documents.
 
 Contents:
@@ -226,7 +226,9 @@ each step has a title, an optional "what and why" (markdown, up to 2000 characte
 `pending`, `in_progress`, `done` or `blocked`. Agents write it with `plan_set` (it replaces the
 list: step N keeps its status and checkpoint while its title stays the same, a renamed step is
 `pending` again, steps past the new end are removed, `[]` removes the plan; a write that changes
-nothing is not kept) and move one step with `plan_step_update`. A **done** step is a checkpoint:
+nothing is not kept) and move one step with `plan_step_update`. A plan holds up to 500 steps
+and lists every step of the work; a longer `plan_set`, or a `plan_step_add` to a full plan, is
+refused whole with the count, never cut. A **done** step is a checkpoint:
 `done_at`, an optional one-line outcome, an optional link (a report of the same task, given as
 `12`, `#12` or `report:12` and stored as `report:12`, or an http(s) URL such as a pull request) and
 a required **conformance** line, `as planned` or `deviation: <why>`. Leaving `done` clears the
@@ -5354,7 +5356,7 @@ Write the task's plan (from PLAN.md or your own 2-5 steps) before you start codi
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `task` | string | yes | Task key such as 'acme-shop-12', or its numeric id. |
-| `steps` | list of object | yes | The whole plan in order, 2-5 steps as a rule, e.g. [{'title': 'Migration and model', 'details': 'What and why, 1-2 sentences (markdown)'}]. It replaces the current plan: step N keeps its status and checkpoint while its title stays the same; a renamed step starts again as pending; steps past the end are removed; an empty list removes the plan. |
+| `steps` | list of object | yes | The whole plan in order, 2-5 steps as a rule, e.g. [{'title': 'Migration and model', 'details': 'What and why, 1-2 sentences (markdown)'}]. It replaces the current plan: step N keeps its status and checkpoint while its title stays the same; a renamed step starts again as pending; steps past the end are removed; an empty list removes the plan. List every step of the work, up to 500: never squeeze a longer plan into fewer steps; past 500 the call is refused and nothing is saved. |
 | `reason` | string or null | no | Why the plan is written or changed, one line; kept in its history. |
 | `session` | string or null | no | Who is calling: pass your own desktop session id (local_…) if you know it, otherwise a human-readable session name. Optional. |
 | `session_title` | string or null | no | Display name of your session (its title), used with a desktop session id. |

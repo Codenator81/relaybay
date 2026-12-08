@@ -283,6 +283,12 @@ Not planned: project managers and a Managers page (the owner, 2026-11-16).
 | `doc_update` by section refuses a write that would drop the sections under it | done | [SPEC §8](SPEC.md#spec-memory-docs) |
 | A launch binds the card named in the first line of its prompt; a no-op write links its hook session; a write names its own caller inside a desktop session; `decision_list` names its task filter when empty; card chips as wide as their text | done | [SPEC](SPEC.md#spec-hooks-launch-bind) |
 
+## 0.19.3 — long plans (released 2026-12-08)
+
+| Item | Status | Design |
+|---|---|---|
+| A card plan holds up to 500 steps (was 30); a longer `plan_set` or a `plan_step_add` to a full plan is refused whole, never cut | done | [SPEC](SPEC.md#spec-plan) |
+
 ## 1.0
 
 Stable MCP contract, complete documentation, a migration path from earlier versions, tested on three
