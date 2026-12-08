@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A card plan holds up to 500 steps instead of 30, so a long plan is never shown as a short one. A longer `plan_set`, or a `plan_step_add` to a full plan, is refused whole with the step count and nothing is saved; the `plan_set` description tells agents to list every step and never squeeze a longer plan into fewer.
+
 ## [0.19.2] - 2026-11-30
 
 ### Fixed

@@ -216,7 +216,9 @@ each step has a title, an optional "what and why" (markdown, up to 2000 characte
 `pending`, `in_progress`, `done` or `blocked`. Agents write it with `plan_set` (it replaces the
 list: step N keeps its status and checkpoint while its title stays the same, a renamed step is
 `pending` again, steps past the new end are removed, `[]` removes the plan; a write that changes
-nothing is not kept) and move one step with `plan_step_update`. A **done** step is a checkpoint:
+nothing is not kept) and move one step with `plan_step_update`. A plan holds up to 500 steps
+and lists every step of the work; a longer `plan_set`, or a `plan_step_add` to a full plan, is
+refused whole with the count, never cut. A **done** step is a checkpoint:
 `done_at`, an optional one-line outcome, an optional link (a report of the same task, given as
 `12`, `#12` or `report:12` and stored as `report:12`, or an http(s) URL such as a pull request) and
 a required **conformance** line, `as planned` or `deviation: <why>`. Leaving `done` clears the

@@ -10181,7 +10181,10 @@ class Service:
         if not isinstance(steps, list):
             raise ValidationError("steps must be a list of {title, details} objects.")
         if len(steps) > PLAN_STEPS_MAX:
-            raise ValidationError(f"A plan has at most {PLAN_STEPS_MAX} steps.")
+            raise ValidationError(
+                f"A plan has at most {PLAN_STEPS_MAX} steps; this one has {len(steps)}. Nothing"
+                " was saved: split the card, never squeeze the plan into fewer steps."
+            )
         wanted: list[tuple[str, str | None]] = []
         for i, item in enumerate(steps, 1):
             if isinstance(item, str):
@@ -10410,7 +10413,10 @@ class Service:
                 )
             current = await repo.list_plan_steps(tx.conn, task.id)
             if len(current) >= PLAN_STEPS_MAX:
-                raise ValidationError(f"A plan has at most {PLAN_STEPS_MAX} steps.")
+                raise ValidationError(
+                    f"A plan has at most {PLAN_STEPS_MAX} steps and this one is full. Nothing"
+                    " was added: split the card, never merge steps to make room."
+                )
             sess = await self._session(tx, session, session_title, hook_session)
             actor = sess.name if sess else "agent"
             accepted = bool(current) and task.plan_status == "accepted"

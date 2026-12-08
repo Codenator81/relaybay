@@ -2616,7 +2616,9 @@ def build_mcp(
                 " 'Migration and model', 'details': 'What and why, 1-2 sentences (markdown)'}]."
                 " It replaces the current plan: step N keeps its status and checkpoint while"
                 " its title stays the same; a renamed step starts again as pending; steps past"
-                " the end are removed; an empty list removes the plan."
+                " the end are removed; an empty list removes the plan. List every step of the"
+                " work, up to 500: never squeeze a longer plan into fewer steps; past 500 the"
+                " call is refused and nothing is saved."
             ),
         ],
         reason: Annotated[
