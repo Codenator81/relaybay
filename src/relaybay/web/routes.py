@@ -178,6 +178,7 @@ EVENT_KINDS = (
     "review.step_rejected",
     "plan.set",
     "plan.step_added",
+    "plan.step_moved",
     "plan.step_updated",
     "plan.accepted",
     "plan.acceptance_delivered",

@@ -81,6 +81,7 @@ Within a contract version a release never removes a tool, a parameter, a resourc
 | [`plan_set`](#plan_set) | write |
 | [`plan_step_update`](#plan_step_update) | write |
 | [`plan_step_add`](#plan_step_add) | write |
+| [`plan_step_move`](#plan_step_move) | write |
 | [`plan_accept`](#plan_accept) | write |
 | [`attach_file`](#attach_file) | write |
 | [`attachment_caption`](#attachment_caption) | write |
@@ -941,7 +942,7 @@ Mark a plan step in_progress when you start it and done when it is finished (a c
 
 ### `plan_step_add`
 
-Append a pending step to the plan when the work changes or grows after a report. An accepted plan stays accepted (the step is marked 'added after acceptance'); a task in review or test goes back to dev. Also update progress and next_step.
+Add a pending step to the plan when the work changes or grows after a report: at the end, or after / before a step (the steps from there on are renumbered). An accepted plan stays accepted (the step is marked 'added after acceptance'); a task in review or test goes back to dev. Also update progress and next_step.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -949,6 +950,23 @@ Append a pending step to the plan when the work changes or grows after a report.
 | `title` | string | yes | The new step's title. |
 | `reason` | string | yes | Required: why the step is added, one line (e.g. the owner's decision after review); kept on the step and in the plan's history. |
 | `details` | string or null | no | What and why, 1-2 sentences (markdown). |
+| `after` | integer or null | no | Put the new step right after this step number (as numbered now); not with before. Omit both to put it at the end. |
+| `before` | integer or null | no | Put the new step right before this step number (as numbered now); not with after. 1 puts it first. |
+| `session` | string or null | no | Who is calling: pass your own desktop session id (local_…) if you know it, otherwise a human-readable session name. Optional. |
+| `session_title` | string or null | no | Display name of your session (its title), used with a desktop session id. |
+| `hook_session` | string or null | no | Your own Claude Code hook session id, if the session start told you one ('Your relaybay hook session: …'); never another session's. Links the board's live status and owner comments to your session. An id another live session linked first is not moved (the response says so). Optional. |
+
+### `plan_step_move`
+
+Move one plan step to run earlier or later (e.g. a review that must come before the report): give after or before. The steps are renumbered 1..N; the step keeps its status, checkpoint and 'added after acceptance' mark, and an accepted plan stays accepted. Read plan_get again for the new numbers.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `task` | string | yes | Task key such as 'acme-shop-12', or its numeric id. |
+| `step` | integer | yes | The number of the step to move. |
+| `reason` | string | yes | Required: why the step moves, one line; kept in the history. |
+| `after` | integer or null | no | Put the step right after this step number (as numbered now); not with before. Omit both to put it at the end. |
+| `before` | integer or null | no | Put the step right before this step number (as numbered now); not with after. 1 puts it first. |
 | `session` | string or null | no | Who is calling: pass your own desktop session id (local_…) if you know it, otherwise a human-readable session name. Optional. |
 | `session_title` | string or null | no | Display name of your session (its title), used with a desktop session id. |
 | `hook_session` | string or null | no | Your own Claude Code hook session id, if the session start told you one ('Your relaybay hook session: …'); never another session's. Links the board's live status and owner comments to your session. An id another live session linked first is not moved (the response says so). Optional. |

@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-08
+
+### Added
+
+- A plan step can go in at a position and move on an accepted plan without re-acceptance: `plan_step_add` takes `after` or `before` a step number, and the new `plan_step_move(task, step, after | before, reason)` moves one step. Steps are renumbered 1..N and keep their status, checkpoint and "added after acceptance" mark; a position outside the plan is refused with the step count. A move is kept in the plan history as one `~ 5. title (moved from 70)` line and the `plan.step_moved` event.
+
 ## [0.19.3] - 2026-12-08
 
 ### Changed
@@ -1285,7 +1291,8 @@ image), with Claude Code hooks for live session status, working rules served to 
 - A long session title no longer widens a card past its column: the session badge shrinks with an
   ellipsis and shows the full title on hover.
 
-[Unreleased]: https://github.com/Codenator81/relaybay/compare/v0.19.3...HEAD
+[Unreleased]: https://github.com/Codenator81/relaybay/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/Codenator81/relaybay/releases/tag/v0.20.0
 [0.19.3]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.3
 [0.19.2]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.2
 [0.19.1]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.1

@@ -28,7 +28,7 @@ AGENT_MOMENTS: dict[str, tuple[str, ...]] = {
         "block_get",
         "task_create",
     ),
-    "plan": ("plan_set", "plan_get", "plan_step_update", "plan_step_add"),
+    "plan": ("plan_set", "plan_get", "plan_step_update", "plan_step_add", "plan_step_move"),
     "work": ("task_update", "task_doc_link", "rules_get", "events_since"),
     "documents": ("doc_list", "doc_outline", "doc_get", "doc_search", "doc_update", "doc_history"),
     "question": (

@@ -156,7 +156,8 @@ Conventions:
 | `annotation_reply` | `annotation` (the pin's id from the owner's comment or `review_get`), `body` (up to 2000 characters), `session?`, `session_title?`, `hook_session?` | Answers a pin the owner put on a screenshot (`annotation.replied`). The owner reads it in the pin's thread and as an agent reply on the task's thread; the owner's unread comments on that screenshot are marked read. A removed pin or another kind of annotation: a tool error. Secret values are refused. See [Annotations](SPEC.md#spec-annotations). |
 | `plan_set` | `task`, `steps` (`[{"title", "details?"}]`, up to 500: every step of the work, never squeezed into fewer; past 500 the call is refused and nothing is saved), `reason?`, `session?`, `session_title?`, `hook_session?` | Replaces the plan (see *Plan*). Step N keeps its status and checkpoint while its title stays the same; a renamed step is pending again; steps past the new end are removed; `[]` removes the plan. A new plan is a draft; changing the titles or their order makes an accepted plan a draft again (the answer says so). Every write is kept in the plan's history with `reason`. |
 | `plan_step_update` | `task`, `step` (number), `status` (`pending`, `in_progress`, `done`, `blocked`), `outcome?` (one line), `link?` (done only: a report of the task such as `12`, or a PR URL), `conformance?` (required with done: `as planned` or `deviation: <why>`), `session?`, `session_title?`, `hook_session?` | Moves one step. Done is a checkpoint with its time; leaving done clears it. Never turns an accepted plan back into a draft. A done step back to `in_progress` on a task in `review` or `test` moves the task to `dev` (`rework: <step title>`); the last step done in `dev` with a review checklist adds a hint to move to review. |
-| `plan_step_add` | `task`, `title`, `reason` (required, one line), `details?`, `session?`, `session_title?`, `hook_session?` | Appends a pending step (see *Plan*). An accepted plan stays accepted; the step is marked "added after acceptance" with who and why. A task in `review` or `test` moves back to `dev` with the stage note `rework: <reason>` (the answer says so). |
+| `plan_step_add` | `task`, `title`, `reason` (required, one line), `details?`, `after?` or `before?` (a step number; default: the end), `session?`, `session_title?`, `hook_session?` | Adds a pending step at the end or after / before a step; the steps from there on are renumbered (see *Plan*). A position outside 1..N, both `after` and `before`, or a position on a plan without steps: a tool error, nothing written. An accepted plan stays accepted; the step is marked "added after acceptance" with who and why. A task in `review` or `test` moves back to `dev` with the stage note `rework: <reason>` (the answer says so). |
+| `plan_step_move` | `task`, `step` (number), `after?` or `before?` (a step number as numbered now; one of them), `reason` (required, one line), `session?`, `session_title?`, `hook_session?` | Moves one step earlier or later; the steps are renumbered 1..N. The step keeps its status, checkpoint and "added after acceptance" mark; an accepted plan stays accepted and the stage does not move. Kept in the history as `~ 5. title (moved from 70)` and `plan.step_moved`. Already in place: nothing written. A position outside the plan, the step's own number or a task in `done`: a tool error. |
 | `plan_accept` | `task`, `session?`, `session_title?`, `hook_session?` | The coordinator accepts the plan (the owner uses the board). Already accepted: says so, changes nothing. A task without plan steps, or a call from the session bound to the task (an agent does not accept its own plan): a tool error. |
 
 Writes that change a task increment its `version`. Every change appends an event and updates open
@@ -209,14 +210,16 @@ plan_step_update(task="acme-shop-12", step=2, status="done",
 ```
 
 The plan is a draft until the owner accepts it in the task's **Plan** tab or the coordinator calls
-`plan_accept`. Renaming or reordering steps of an accepted plan makes it a draft again; marking
-steps does not. The card shows `Plan 1/3 · now: Address book page`, deviations highlighted.
+`plan_accept`. Renaming or reordering steps of an accepted plan with `plan_set` makes it a draft
+again; marking steps, `plan_step_add` and `plan_step_move` do not. The card shows `Plan 1/3 · now: Address book page`, deviations highlighted.
 
 **The plan stays alive.** When the work changes or grows after a report (the owner's decision in
 review, a rework), add a step instead of rewriting the plan:
 
 ```text
 plan_step_add(task="acme-shop-12", title="Undo button", reason="owner's decision after review")
+plan_step_add(task="acme-shop-12", title="Final review", reason="runs before the report", after=3)
+plan_step_move(task="acme-shop-12", step=7, before=4, reason="the review runs before the report")
 ```
 
 The plan stays accepted and the step is marked "added after acceptance"; a task in `review` or

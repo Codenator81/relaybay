@@ -3,6 +3,7 @@ todo list read from PostToolUse hooks (a second layer, never merged into the pla
 
 import json
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from typing import Any
 
 from relaybay.domain.errors import ValidationError
@@ -100,6 +101,11 @@ class PlanRevision:
         return [str(s.get("title", "")) for s in self.body.get("steps", [])]
 
     @property
+    def keeps_steps(self) -> bool:
+        """Written by an insert or a move, which keep every step: its diff goes by title."""
+        return self.body.get("write") in ("add", "move")
+
+    @property
     def added(self) -> set[int]:
         """Positions (1, 2, …) of the steps marked as added after acceptance."""
         steps = self.body.get("steps", [])
@@ -193,16 +199,54 @@ def step_body(step: PlanStep) -> dict[str, Any]:
     return body
 
 
-def plan_body(status: str | None, steps: list[PlanStep]) -> dict[str, Any]:
-    """The whole plan as kept in a revision."""
-    return {"status": status, "steps": [step_body(s) for s in steps]}
+def plan_body(
+    status: str | None, steps: list[PlanStep], write: str | None = None
+) -> dict[str, Any]:
+    """The whole plan as kept in a revision; `write` names an insert ('add') or a move."""
+    body: dict[str, Any] = {"status": status, "steps": [step_body(s) for s in steps]}
+    if write:
+        body["write"] = write
+    return body
 
 
-def title_diff(before: list[str], after: list[str], added: set[int] | None = None) -> list[str]:
+def title_diff(
+    before: list[str], after: list[str], added: set[int] | None = None, *, by_title: bool = False
+) -> list[str]:
     """`- title` / `+ title` lines for the step titles that changed, in plan order; a new step
-    whose position is in `added` is marked as added after acceptance."""
+    whose position is in `added` is marked as added after acceptance. By position (a `plan_set`,
+    which matches steps by position) unless `by_title` (a step inserted or moved, which keeps
+    every step): then a step that only moved is one `~ N. title (moved from M)` line and the
+    steps it shifted are not listed."""
     if before == after:
         return []
+    if not by_title:
+        return _diff_by_position(before, after, added)
+    removed: list[tuple[int, str]] = []
+    inserted: list[tuple[int, str]] = []
+    matcher = SequenceMatcher(a=before, b=after, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        removed += [(i + 1, before[i]) for i in range(i1, i2)]
+        inserted += [(j + 1, after[j]) for j in range(j1, j2)]
+    moved: dict[int, int] = {}  # new position -> old position
+    for new_pos, title in inserted:
+        match = next((r for r in removed if r[1] == title), None)
+        if match is not None:
+            removed.remove(match)
+            moved[new_pos] = match[0]
+    lines: list[tuple[int, int, str]] = [(pos, 0, f"- {pos}. {title}") for pos, title in removed]
+    for pos, title in inserted:
+        if pos in moved:
+            if moved[pos] != pos:
+                lines.append((pos, 1, f"~ {pos}. {title} (moved from {moved[pos]})"))
+        else:
+            mark = f" ({ADDED_MARK})" if added and pos in added else ""
+            lines.append((pos, 1, f"+ {pos}. {title}{mark}"))
+    return [text for _, _, text in sorted(lines, key=lambda x: (x[0], x[1]))]
+
+
+def _diff_by_position(before: list[str], after: list[str], added: set[int] | None) -> list[str]:
     lines = []
     for i in range(max(len(before), len(after))):
         old = before[i] if i < len(before) else None
@@ -215,6 +259,27 @@ def title_diff(before: list[str], after: list[str], added: set[int] | None = Non
             mark = f" ({ADDED_MARK})" if added and i + 1 in added else ""
             lines.append(f"+ {i + 1}. {new}{mark}")
     return lines
+
+
+def placed(count: int, after: Any, before: Any, *, what: str = "the step") -> int:
+    """The 1-based position `after` or `before` a step number names in a plan of `count` steps
+    (`count` + 1 with neither: the end). Refuses both, a non-number and a step outside 1..count."""
+    if after is not None and before is not None:
+        raise ValidationError(f"Give {what} a place with after or before, not both.")
+    if after is None and before is None:
+        return count + 1
+    name, value = ("after", after) if after is not None else ("before", before)
+    if isinstance(value, bool) or not isinstance(value, int | str) or not str(value).isdigit():
+        raise ValidationError(f"{name} is a step number of the plan (1, 2, …), got {value!r}.")
+    number = int(str(value))
+    if count == 0:
+        raise ValidationError(f"The plan has no steps: {name} has nothing to point at.")
+    if not 1 <= number <= count:
+        raise ValidationError(
+            f"{name} {number} is outside the plan: it has {count} step"
+            f"{'' if count == 1 else 's'}, so {name} is 1..{count}. Nothing was written."
+        )
+    return number + 1 if name == "after" else number
 
 
 # --- Claude Code todo tools -----------------------------------------------------------------

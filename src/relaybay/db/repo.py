@@ -1992,6 +1992,19 @@ async def update_plan_step(
     )
 
 
+async def order_plan_steps(conn: aiosqlite.Connection, task_id: int, step_ids: list[int]) -> None:
+    """Number the task's steps 1..N in the order of `step_ids` (every step of the task). The
+    steps park on negative positions first, so `UNIQUE (task_id, position)` never sees two steps
+    on one number; nothing else of a step changes."""
+    await conn.execute(
+        "UPDATE plan_step SET position = -position WHERE task_id = ? AND position > 0", (task_id,)
+    )
+    await conn.executemany(
+        "UPDATE plan_step SET position = ? WHERE id = ? AND task_id = ?",
+        [(i, step_id, task_id) for i, step_id in enumerate(step_ids, 1)],
+    )
+
+
 async def delete_plan_step(conn: aiosqlite.Connection, step_id: int) -> None:
     await conn.execute("DELETE FROM plan_step WHERE id = ?", (step_id,))
 

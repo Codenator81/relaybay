@@ -265,11 +265,25 @@ def plan_step_saved(step: PlanStep) -> str:
     return text + "."
 
 
-def plan_step_added(task: Task, step: PlanStep) -> str:
+def plan_step_added(task: Task, step: PlanStep, total: int) -> str:
     text = f"Step {step.position} '{step.title}' added to the plan of **{task.key}** (pending)"
+    if step.position < total:
+        text += f"; steps {step.position + 1}..{total} were renumbered"
     if step.added_after_acceptance_at:
         return text + "; the plan stays accepted, the step is marked as added after acceptance."
     return text + f"; the plan is {task.plan_status}."
+
+
+def plan_step_moved(task: Task, step: PlanStep, old: int | None) -> str:
+    if old is None:
+        place = f"Step {step.position} '{step.title}' of **{task.key}**"
+        return f"{place} already stands there; nothing changed."
+    low, high = sorted((old, step.position))
+    return (
+        f"Step {old} '{step.title}' of **{task.key}** moved to {step.position}; steps"
+        f" {low}..{high} were renumbered. Status, checkpoint and the plan's"
+        f" {task.plan_status or 'draft'} state are kept."
+    )
 
 
 def attachment_line(item: Attachment) -> str:
@@ -1400,6 +1414,10 @@ def event_detail(e: Event) -> str:
         return f"{p.get('steps')} step(s), {p.get('status') or 'removed'}"
     if e.kind == "plan.step_added":
         return f"step {p.get('position')} {p.get('title') or ''} added: {p.get('reason') or ''}"
+    if e.kind == "plan.step_moved":
+        return (
+            f"step {p.get('from')} → {p.get('to')} {p.get('title') or ''}: {p.get('reason') or ''}"
+        )
     if e.kind == "plan.step_updated":
         return f"step {p.get('position')} {p.get('previous')} → {p.get('status')}"
     if e.kind == "plan.accepted":

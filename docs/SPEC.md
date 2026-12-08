@@ -9,7 +9,7 @@ sessions report through MCP tools and Claude Code hooks, the owner reads, answer
 accepts on the board, and relaybay starts no agent ([design
 0025](design/0025-board-with-the-desktop.md)).
 
-Version covered: `0.19.3`. Anchors of the form `#spec-…` are stable and may be
+Version covered: `0.20.0`. Anchors of the form `#spec-…` are stable and may be
 linked from code, issues and other documents.
 
 Contents:
@@ -236,6 +236,26 @@ which becomes a draft) it is a plain append. A `plan_revision` with the reason
 `plan_set` that renames the step drops the mark. **The stage follows the plan**
 ([§6](#spec-plan-rule)).
 
+<a id="spec-plan-order"></a>
+
+**Step order on a living plan.** `plan_step_add` takes an optional position, `after` or `before`
+a step number (one of them; `after` 1..N, `before` 1..N, where N is the plan's step count); without
+one it appends. `plan_step_move(task, step, after | before, reason)` moves one step; `reason` is
+required. Both renumber the steps 1..N with no holes, keep every step's status, checkpoint
+(`done_at`, outcome, link, conformance) and "added after acceptance" mark, and leave the plan's
+status and acceptance as they are: only `plan_set` turns an accepted plan into a draft. A position
+outside the plan, both `after` and `before`, or a position on a plan without steps is refused with
+the plan's step count and nothing is written; a move to where the step already is writes nothing
+and says so, and `after` or `before` the step's own number is refused. A move on a task in `done` is refused like an add; a move never changes the stage. A
+move adds a `plan_revision` (`step 70 'Final review' moved to 5: <reason>`) and `plan.step_moved`
+(from, to, title, reason); an insert's revision and `plan.step_added` carry the new position. The
+history diff of these two writes shows a moved step as one line `~ 5. Final review (moved from 70)`
+and an inserted one as `+ 5. title (added after acceptance)`; the steps shifted by it are not
+listed. A `plan_set` revision keeps the diff by position, since `plan_set` matches steps by position
+(a shifted step restarts as pending and is listed). The board, `plan_get`,
+`task_context` and the hook lines (`go on with step N`, the reminder) use the new numbers; the
+answer of an insert or a move says that the steps after it were renumbered.
+
 **Closed-plan warning.** On a task whose plan steps are all done, `Warning (rules): the plan is
 closed (N/N done) while work goes on: add a step with plan_step_add or reopen one.` joins the MCP
 answer only once a report of the task came strictly after the plan closed (the newer of the
@@ -250,11 +270,12 @@ in `live` it is allowed and the answer adds `<key> is in live: the step does not
 
 **Plan status** lives on the task: none while there are no steps, `draft` once written,
 `accepted` (with who and when) after the owner accepts it on the board or the coordinator calls
-`plan_accept` (refused for the session bound to the task). A change of the step titles or their order turns an accepted plan back to `draft`
-(the `plan_set` answer says so); step statuses and "what and why" edits do not. Every plan write
-(set, step add, step update, acceptance) adds a `plan_revision` row with the whole plan as JSON, its author
+`plan_accept` (refused for the session bound to the task). A `plan_set` that changes the step titles or their order turns an accepted plan back to `draft`
+(the `plan_set` answer says so); step statuses, "what and why" edits and the inserts and moves of
+[step order](#spec-plan-order) do not. Every plan write
+(set, step add, step move, step update, acceptance) adds a `plan_revision` row with the whole plan as JSON, its author
 and a reason. Events: `plan.set` (steps, status, previous status, whether the titles changed,
-reason), `plan.step_added`, `plan.step_updated` (position, title, status, previous, conformance,
+reason), `plan.step_added`, `plan.step_moved` (from, to, title, reason), `plan.step_updated` (position, title, status, previous, conformance,
 outcome), `plan.accepted`, `plan.acceptance_delivered` (the owner's acceptance told to the bound
 session through its hooks, [§4](#spec-hooks-comments)).
 
@@ -1711,7 +1732,7 @@ message says what to do. Parameters and outputs of every tool: [MCP tools refere
 | Reports and decisions | `report_add`, `report_item_dismiss` ([§1](#spec-report-items)), `decision_add` |
 | Comments | `comments_list`, `comment_ack`, `comment_add` |
 | Review | `review_get`, `review_steps_set`, `review_step_update`, `attach_file`, `attachment_caption`, `attachment_get`, `annotation_reply` |
-| Plan | `plan_get`, `plan_set`, `plan_step_add`, `plan_step_update`, `plan_accept` |
+| Plan | `plan_get`, `plan_set`, `plan_step_add`, `plan_step_move`, `plan_step_update`, `plan_accept` |
 | Policy and audit | `policy_get`, `policy_propose`, `audit_list` |
 | Catch-up and rules | `events_since`, `rules_get`, `rules_update`, `rules_propose` |
 | Questions | `question_ask`, `question_list`, `question_withdraw` (the asker or a coordinator); none answers ([§1](#spec-questions)) |
