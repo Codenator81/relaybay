@@ -137,7 +137,7 @@ What an agent calls at each moment, and what the answer points to next:
 | Moment | Agent tool | What the answer tells next |
 |---|---|---|
 | Start | `task_context` (refresh), `task_get` (every field) | the plan state, open comments, the rules line |
-| Plan | `plan_set`, `plan_step_update`, `plan_step_add` | that the plan waits for acceptance; which step is open |
+| Plan | `plan_set`, `plan_step_update`, `plan_step_add`, `plan_step_move` | that the plan waits for acceptance; which step is open |
 | Work | `task_update` (stage, progress, next step), `doc_outline`, `doc_get`, `doc_update` | a `Warning (rules)` line for an unmet rule |
 | Question | `report_add(questions=[...])`; working alone: `question_ask` | the question shows to the owner; the answer comes back as a comment |
 | Decision | `decision_add` | the decision is on the card and in `task_context` |

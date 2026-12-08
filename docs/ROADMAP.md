@@ -289,6 +289,12 @@ Not planned: project managers and a Managers page (the owner, 2026-11-16).
 |---|---|---|
 | A card plan holds up to 500 steps (was 30); a longer `plan_set` or a `plan_step_add` to a full plan is refused whole, never cut | done | [SPEC](SPEC.md#spec-plan) |
 
+## 0.20.0 — step order (released 2026-12-08)
+
+| Item | Status | Design |
+|---|---|---|
+| `plan_step_add` at a position (`after` / `before`) and `plan_step_move` on an accepted plan, without re-acceptance; steps renumbered 1..N with their status and checkpoint; a move is one `~` line in the history | done | [SPEC](SPEC.md#spec-plan-order) |
+
 ## 1.0
 
 Stable MCP contract, complete documentation, a migration path from earlier versions, tested on three

@@ -194,7 +194,8 @@ the day time log's day is UTC unless you set `TZ` (for example `-e TZ=Europe/Ber
   deviations stand out on the card, and the agent's own Claude Code todo shows under the current
   step. By default a move to `dev` needs an accepted plan unless the task is size `S`. The plan
   stays alive: work added after a report is a new step (`plan_step_add`, the acceptance kept) and
-  takes the task back to `dev`.
+  takes the task back to `dev`; a step can go in at a position or move (`plan_step_move`) without
+  losing its status or the acceptance.
 - **MCP server** — Streamable HTTP at `/mcp` in the same process: create and update tasks, change
   stages, keep a task's description and progress summary current, add reports and decisions, bind
   and unbind sessions, get a markdown snapshot of a project. A plain session name never replaces a
@@ -403,6 +404,8 @@ everything else in one command ([troubleshooting](https://codenator81.github.io/
   refused; a launch binds the card on its prompt's first line; session identity fixes.
 - **0.19.3, long plans** — a card plan holds up to 500 steps; a longer one is refused whole,
   never cut.
+- **0.20.0, step order** — a plan step goes in at a position or moves (`plan_step_move`) on an
+  accepted plan without re-acceptance; statuses and checkpoints are kept.
 - **1.0** — a stable MCP contract, complete documentation, a migration path, tested on three
   operating systems.
 

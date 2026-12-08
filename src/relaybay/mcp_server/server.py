@@ -164,6 +164,14 @@ SIZE_HELP = (
     " one."
 )
 PLAN_STEP_HELP = "The step's number in the plan (1, 2, …)."
+PLAN_AFTER_HELP = (
+    "Put the {what} right after this step number (as numbered now); not with before. Omit both"
+    " to put it at the end."
+)
+PLAN_BEFORE_HELP = (
+    "Put the {what} right before this step number (as numbered now); not with after. 1 puts it"
+    " first."
+)
 REPOS_HELP = (
     "Repositories of the task's project the task touches, by name, added to its links; '-name'"
     " removes one. An unknown name fails with the project's names. A session bound to the task"
@@ -2700,25 +2708,70 @@ def build_mcp(
         details: Annotated[
             str | None, Field(description="What and why, 1-2 sentences (markdown).")
         ] = None,
+        after: Annotated[
+            int | None, Field(ge=1, description=PLAN_AFTER_HELP.format(what="new step"))
+        ] = None,
+        before: Annotated[
+            int | None, Field(ge=1, description=PLAN_BEFORE_HELP.format(what="new step"))
+        ] = None,
         session: Session = None,
         session_title: SessionTitle = None,
         hook_session: HookSession = None,
     ) -> str:
-        """Append a pending step to the plan when the work changes or grows after a report.
-        An accepted plan stays accepted (the step is marked 'added after acceptance'); a task in
-        review or test goes back to dev. Also update progress and next_step."""
+        """Add a pending step to the plan when the work changes or grows after a report: at
+        the end, or after / before a step (the steps from there on are renumbered). An accepted
+        plan stays accepted (the step is marked 'added after acceptance'); a task in review or
+        test goes back to dev. Also update progress and next_step."""
         row, step = await run(
             service.add_plan_step(
                 task,
                 title,
                 details=details,
                 reason=reason,
+                after=after,
+                before=before,
                 session=session,
                 session_title=session_title,
                 hook_session=hook_session,
             )
         )
-        return fmt.plan_step_added(row, step)
+        return fmt.plan_step_added(row, step, row.plan_total)
+
+    @write
+    async def plan_step_move(
+        task: TaskRef,
+        step: Annotated[int, Field(ge=1, description="The number of the step to move.")],
+        reason: Annotated[
+            str,
+            Field(description="Required: why the step moves, one line; kept in the history."),
+        ],
+        after: Annotated[
+            int | None, Field(ge=1, description=PLAN_AFTER_HELP.format(what="step"))
+        ] = None,
+        before: Annotated[
+            int | None, Field(ge=1, description=PLAN_BEFORE_HELP.format(what="step"))
+        ] = None,
+        session: Session = None,
+        session_title: SessionTitle = None,
+        hook_session: HookSession = None,
+    ) -> str:
+        """Move one plan step to run earlier or later (e.g. a review that must come before the
+        report): give after or before. The steps are renumbered 1..N; the step keeps its
+        status, checkpoint and 'added after acceptance' mark, and an accepted plan stays
+        accepted. Read plan_get again for the new numbers."""
+        row, moved, old = await run(
+            service.move_plan_step(
+                task,
+                step,
+                after=after,
+                before=before,
+                reason=reason,
+                session=session,
+                session_title=session_title,
+                hook_session=hook_session,
+            )
+        )
+        return fmt.plan_step_moved(row, moved, old)
 
     @write
     async def plan_accept(

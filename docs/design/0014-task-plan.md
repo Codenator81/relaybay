@@ -151,3 +151,20 @@ the next update).
 | Todo tool payloads change between Claude Code builds | Defensive parsing, unknown shapes ignored, both generations supported |
 | Reminders crowd the agent's context | Only on start, todo change and every N tools; never the same text twice; capped length |
 | The plan turns into ceremony for small tasks | `S` tasks need no accepted plan; the todo counts as the agent's plan |
+
+## Step order (0.20)
+
+A final review that was step 70 of an accepted plan ran before the report: a step could only be
+appended, so the working session read the order wrong. `plan_step_add` takes
+`after` or `before` a step number; `plan_step_move(task, step, after | before, reason)` moves one
+step. Both renumber 1..N, keep each step's status, checkpoint and "added after acceptance" mark,
+and keep the plan's acceptance; only `plan_set` still turns an accepted plan into a draft. A move
+writes a revision and `plan.step_moved`; the history diff shows it as one `~` line.
+
+Decided by default:
+
+- A move is a new tool, not a `plan_step_update` parameter: that tool is the status checkpoint
+  with a required `status`, while a move needs its own reason, history line and event.
+- A move on a `done` task is refused like an add; a move never changes the stage (no new work).
+- Renumbering parks the shifted steps on negative positions first, so the `UNIQUE (task_id,
+  position)` index never sees two steps on one number; no migration.

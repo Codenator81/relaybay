@@ -76,7 +76,7 @@
       <li>
         <span class="history-name">#{{ rev.revision }} {{ rev.reason }}</span>
         <span class="muted">· {{ rev.author }} · <time datetime="{{ rev.created_at }}" data-age>{{ rev.created_at|age }}</time></span>
-        {% if diff %}<pre class="plan-diff">{% for line in diff %}<span class="{{ 'diff-add' if line.startswith('+') else 'diff-del' }}">{{ line }}</span>
+        {% if diff %}<pre class="plan-diff">{% for line in diff %}<span class="{{ 'diff-add' if line.startswith('+') else 'diff-move' if line.startswith('~') else 'diff-del' }}">{{ line }}</span>
 {% endfor %}</pre>{% endif %}
       </li>
       {% endfor %}

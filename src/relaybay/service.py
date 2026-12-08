@@ -152,6 +152,7 @@ from relaybay.domain.plan import (
     clean_outcome,
     coordinator_acceptance_line,
     parse_todo,
+    placed,
     plan_body,
     reminder_line,
     reminder_text,
@@ -10126,7 +10127,8 @@ class Service:
         out = []
         for i, rev in enumerate(revisions):
             before = revisions[i + 1].titles if i + 1 < len(revisions) else []
-            out.append((rev, title_diff(before, rev.titles, rev.added)))
+            diff = title_diff(before, rev.titles, rev.added, by_title=rev.keeps_steps)
+            out.append((rev, diff))
         return out
 
     async def plan(self, ref: str | int) -> tuple[Task, Plan, list[TodoItem]]:
@@ -10155,11 +10157,13 @@ class Service:
             **extra,
         )
 
-    async def _plan_revision(self, tx: _Tx, task: Task, actor: str, reason: str) -> Plan:
+    async def _plan_revision(
+        self, tx: _Tx, task: Task, actor: str, reason: str, write: str | None = None
+    ) -> Plan:
         """Keep the plan as it is now (after this write) as a new revision."""
         fresh = await self.get_task(task.id, tx.conn)
         plan = await self._load_plan(tx.conn, fresh)
-        body = plan_body(plan.status, plan.steps)
+        body = plan_body(plan.status, plan.steps, write)
         await repo.insert_plan_revision(tx.conn, task.id, body, actor, reason, tx.now)
         return plan
 
@@ -10389,11 +10393,14 @@ class Service:
         *,
         details: str | None = None,
         reason: str | None = None,
+        after: Any = None,
+        before: Any = None,
         session: str | None = None,
         session_title: str | None = None,
         hook_session: str | None = None,
     ) -> tuple[Task, PlanStep]:
-        """Append a pending step. Unlike `set_plan`, an accepted plan stays accepted: the step is
+        """Add a pending step at the end, or `after` / `before` a step number (the steps from
+        there on move down one). Unlike `set_plan`, an accepted plan stays accepted: the step is
         marked as added after acceptance, by whom and why (`reason` is required). On a task in
         review or test the stage goes back to dev with the note 'rework: <reason>'."""
         clean_title = clean_plan_title(title)
@@ -10417,24 +10424,30 @@ class Service:
                     f"A plan has at most {PLAN_STEPS_MAX} steps and this one is full. Nothing"
                     " was added: split the card, never merge steps to make room."
                 )
+            position = placed(len(current), after, before)
             sess = await self._session(tx, session, session_title, hook_session)
             actor = sess.name if sess else "agent"
             accepted = bool(current) and task.plan_status == "accepted"
-            position = len(current) + 1
             await repo.insert_plan_step(
                 tx.conn,
                 task.id,
-                position,
+                len(current) + 1,
                 clean_title,
                 clean_details,
                 actor,
                 tx.now,
                 added_reason=why if accepted else None,
             )
+            steps = await repo.list_plan_steps(tx.conn, task.id)
+            new = steps[-1]
+            if position <= len(current):
+                order = [s.id for s in current]
+                order.insert(position - 1, new.id)
+                await repo.order_plan_steps(tx.conn, task.id, order)
             if not current:
                 await repo.set_plan_status(tx.conn, task.id, "draft", None, None)
             label = f"step {position} added" + (" after acceptance" if accepted else "")
-            await self._plan_revision(tx, task, actor, f"{label}: {why}")
+            await self._plan_revision(tx, task, actor, f"{label}: {why}", "add")
             moved = await self._rework(tx, task, f"rework: {why}", actor, sess)
             if task.stage == Stage.LIVE:
                 _note(f"{task.key} is in live: the step does not move it.")
@@ -10451,7 +10464,73 @@ class Service:
                 moved_to_dev=moved,
             )
             steps = await repo.list_plan_steps(tx.conn, task.id)
-            return await self.get_task(task.id, tx.conn), steps[-1]
+            added = next(s for s in steps if s.id == new.id)
+            return await self.get_task(task.id, tx.conn), added
+
+    async def move_plan_step(
+        self,
+        ref: str | int,
+        step: Any,
+        *,
+        after: Any = None,
+        before: Any = None,
+        reason: str | None = None,
+        session: str | None = None,
+        session_title: str | None = None,
+        hook_session: str | None = None,
+    ) -> tuple[Task, PlanStep, int | None]:
+        """Move one step `after` or `before` another step number (numbers as they are before the
+        move); the steps are numbered 1..N again. Status, checkpoint, the 'added after
+        acceptance' mark and the plan's acceptance stay as they are; the stage does not move.
+        The third value is the step's old number, None when it already stood there (nothing
+        written)."""
+        if after is None and before is None:
+            raise ValidationError("plan_step_move needs after or before: where the step goes.")
+        why = _clean_text(reason, "reason", REASON_MAX)
+        if not why:
+            raise ValidationError(
+                "plan_step_move needs a reason: one line on why the step moves (e.g. the review"
+                " runs before the report)."
+            )
+        async with self._tx() as tx:
+            task = await self.get_task(ref, tx.conn)
+            if task.stage == Stage.DONE:
+                raise ValidationError(
+                    f"{task.key}: the task is done: reopen it (task_update(stage=...))"
+                    " before moving steps."
+                )
+            current = await self._plan_step_at(tx, task, step)
+            steps = await repo.list_plan_steps(tx.conn, task.id)
+            target = placed(len(steps), after, before, what="the move")
+            if int(str(after if after is not None else before)) == current.position:
+                raise ValidationError(
+                    f"Step {current.position} cannot go after or before itself; name another step."
+                )
+            order = [s.id for s in steps]
+            order.remove(current.id)
+            index = target - 1 if target <= current.position else target - 2
+            order.insert(index, current.id)
+            if order == [s.id for s in steps]:
+                return task, current, None
+            sess = await self._session(tx, session, session_title, hook_session)
+            actor = sess.name if sess else "agent"
+            await repo.order_plan_steps(tx.conn, task.id, order)
+            moved_to = index + 1
+            label = f"step {current.position} '{current.title}' moved to {moved_to}"
+            await self._plan_revision(tx, task, actor, f"{label}: {why}", "move")
+            await self._plan_event(
+                tx,
+                "plan.step_moved",
+                task,
+                actor,
+                sess.id if sess else None,
+                title=current.title,
+                reason=why,
+                **{"from": current.position, "to": moved_to},
+            )
+            steps = await repo.list_plan_steps(tx.conn, task.id)
+            moved = next(s for s in steps if s.id == current.id)
+            return await self.get_task(task.id, tx.conn), moved, current.position
 
     async def accept_plan(
         self,
