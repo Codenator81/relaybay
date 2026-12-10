@@ -19,7 +19,7 @@ sessions report through MCP tools and Claude Code hooks, the owner reads, answer
 accepts on the board, and relaybay starts no agent ([design
 0025](design/0025-board-with-the-desktop.md)).
 
-Version covered: `0.20.0`. Anchors of the form `#spec-…` are stable and may be
+Version covered: `0.21.0`. Anchors of the form `#spec-…` are stable and may be
 linked from code, issues and other documents.
 
 Contents:
@@ -828,7 +828,8 @@ pause opens a gap until the next mark (code: domain/timelog.py:span_of).
 **Decision.** A short text recorded for a project (scope `project`) or one of its tasks (scope
 `task`) with `decided_by`, a structured source and two time axes; shown in the project snapshot
 and in `task_get` (current ones only), listed and searched with `decision_list` (an empty answer
-filtered by `task` says `No decisions for <key>`, not that the project has none). A newer decision
+filtered by `task` says `No decisions for <key>`, not that the project has none; the card is
+named by its key also when it was given as a number or in another case). A newer decision
 can supersede an older one, which stays in history ([§8](#spec-memory-decisions)).
 
 <a id="spec-rules-concept"></a>
@@ -1711,7 +1712,8 @@ everything else is escaped. No CDN: htmx and its SSE extension are vendored.
 Streamable HTTP at exactly `/mcp` in the server process (official `mcp` SDK 2.x, `MCPServer`), and
 the role endpoints `/mcp/agent`, `/mcp/coordinator` and `/mcp/reader` (one server per role, same
 tools, token and security; `mcp_server/roles.py`): each lists its role's tools in `tools/list` and
-sends its own instructions; a tool not listed still runs when called by name. The agent's list
+sends its own instructions; with the full token a tool not listed still runs when called by name.
+The agent's list
 covers every moment of a card (start, plan, work, documents,
 question, decision, finding, report, review, approval, closing); the coordinator's is every
 tool but `review_steps_set`, `review_step_update` and `annotation_reply` (the day time log's
@@ -1725,6 +1727,34 @@ setup` accepts a user entry at `/mcp` or a role endpoint.
 Every request needs `Authorization: Bearer <token>`. Tool results are short markdown for the model;
 domain failures (unknown task, version conflict, invalid stage, rule refusal) are tool errors whose
 message says what to do. Parameters and outputs of every tool: [MCP tools reference](mcp-tools.md).
+
+<a id="spec-read-token"></a>
+
+**Read-only token.** A second, optional token for agents that should only read the board (Codex
+CLI, another MCP client), in `<data dir>/read-token`; `relaybay token --read-only` issues it
+([§9](#spec-security-bind) item 4). It is the permission the role lists are not: on every MCP
+endpoint, `/mcp` and the three role endpoints alike, it runs only the reader's list above, an
+explicit list (not the READ annotation, not a name prefix: `memory_get` is annotated as a read but
+counts reads, so it is left out; a new tool is refused until it is listed), and it reads every
+resource and both prompts, also explicit lists that tests hold equal to what is registered. Any
+other tool, also one called by name or unknown, is refused before it runs with a tool error that
+names it, lists the reads it may run, says writes and other tools need the full token and ends
+`Nothing changed.`; a resource or prompt off its list is refused the same way. `tools/list` is not
+filtered. The level is decided per HTTP request, not per MCP session (sessions are not tied to a
+token): a request with the read-only token is refused a write even in a session opened with the
+full token, and it cannot close an MCP session (`DELETE` answers `403` with `The read-only token
+cannot close an MCP session; it ends when idle.`, since the SDK ends any session it is named); a
+request without the server's mark counts as read-only (fails closed); only a call
+without any HTTP request (in-process) counts as full, which holds because Streamable HTTP is the
+only transport served. `task_context` writes only through its identity arguments, so with this token
+the server drops `session`, `session_title` and `hook_session`, runs the read and saves nothing of
+the caller (no session row, hook link or read position), and when any of them was sent the answer
+ends with `With the read-only token the session arguments were not used; nothing of yours was
+saved.` Like the document reads, it may still record a linked file document's own change on disk
+(a new version and its `document.updated` event, [§8](#spec-documents-file)). One token
+covers every project; answers show what they show the full token, desktop session ids included
+(identifiers, not credentials). (code: mcp_server/roles.py, mcp_server/server.py:RoleServer,
+security.py:SecurityMiddleware)
 
 <a id="spec-mcp-instructions"></a>
 
@@ -1909,14 +1939,18 @@ board does not know it yet (named by its id until it gives a title) and sets its
 `tool_input`: the strings only, whatever the fields are called, with the same bounded walk (64 KiB,
 6 levels); only texts of the form `<slug>-<number>` of a project on the board (not archived) count,
 not inside a longer word or slug (`x-acme-shop-4` and `acme-shop-4b` name nothing; case is folded;
-`acme-shop-012` is `acme-shop-12`). Keys of cards that do not exist or are done are dropped.
+`acme-shop-012` is `acme-shop-12`); a key at the very end of a string the 64 KiB budget cut short
+is dropped, since it may be the start of a longer key (`acme-shop-10` read as `acme-shop-1`). Keys
+of cards that do not exist or are done are dropped.
 Exactly one open card left, bound to nobody, to the starter or to the started session: the new
 session is bound to it (`task_session.bound_by` `launch`, `task.session_bound` with `how: launch`
 and the starter as actor), and the starter's binding on it ends with `unbound_reason`
-`handed_over`. Several open cards named, of which exactly one is named in a first line (the
-first non-blank line of a string of the input: its title, the first line of its prompt): that
-one is the card, the others are context. Nothing is bound when no open card is named, when
-several are and the first lines do not name exactly one of them, when the card is
+`handed_over`. Several open cards named, of which exactly one is named in the first non-blank
+line of the tool's `prompt`: that one is the card, the others are context. No other field decides
+among several (a title, a working folder `cwd`, a `source_branch` or `branch_name` naming a parent
+card of a stacked launch): they count only while they name the only open card. Nothing is bound
+when no open card is named, when several are and the prompt's first line does not name exactly
+one of them, when the card is
 bound to any other session (live, ended, or one without hooks: it is not the starter's to hand
 over), when the started session is not new to this launch (a desktop session the board met more
 than 10 minutes before the launch that has a live exact hook link, or one another session
@@ -1957,9 +1991,25 @@ and cannot hand over its window's card. Who started the tool is otherwise not ch
    (<name>); not relinked.` A readable `session` name the board has never seen, passed with a
    hook id exactly linked to a live desktop session, is that desktop session (a launched session
    that does not know its `local_` id): no new row, no warning; the write's author (the report's,
-   the event's actor) is `<name> (in <session name>)`, so another thread of that desktop session
-   is told apart. A write that changes nothing (an unchanged field, an unchanged document) links
-   the hook id all the same. `task_bind_session` never links a hook id (the caller may be binding
+   the event's actor, the actor of a stage move made by the same `report_add`) is
+   `<name> (in <session name>)`, so another thread of that desktop session is told apart; within
+   the name limit the longer part is cut first and the caller's name keeps at least half the room,
+   so both parts and the closing paren stay (code: service.py:_author_in). Names written before
+   that as `<hook id> (in <session name>)` (a Claude Code id, UUID-shaped; the old writer also cut
+   them to the name limit, losing the closing paren, and kept a title's newlines) are rewritten to
+   the session name by migration 0066 ([§11](#spec-data)); anything it does not reach
+   is shown the same way in the MCP answers and on the board (code: domain/hooks.py:shown_author). A hook id the board
+   knows is never printed as an author or actor: passed as `session`, it is that id's own session
+   under its own name, as below; passed also as `hook_session`, it is the session the id is linked
+   to, by the folder guess too, and the link becomes exact (no new row, its bindings stay). A write that changes nothing (an
+   unchanged field, an unchanged document, the same time mark again, a `file_writes` switch to the
+   state it has, unless the text write that comes with it is refused) links the hook id all the
+   same, and an unchanged `task_update` with a new
+   `session_title` for a desktop id still renames that session (the answer names the new name).
+   Any rename of a desktop session by `session_title` is a `session.seen` event with the new name,
+   one per project of its open cards with their `project` and `keys` (one for the session alone
+   without a card), so an open board card, card dialog and task page show it also when the write
+   changes nothing (code: service.py:_resolve_session, web/static/app.js). `task_bind_session` never links a hook id (the caller may be binding
    another session); it answers with a note when one is passed. A bare Claude Code id passed as
    `session` that the hooks know (exactly linked, or the hooks' own row) resolves to that session
    with the note `Note: <id> is the hook session id of <name>; that session was used. …`, instead of
@@ -2256,7 +2306,11 @@ on POSIX not readable by others), `Claude Code` (on `PATH`, version at least the
 `desktop app` (informational), then the server items of the check (`relaybay server`, `MCP with the
 token`, `hook endpoint`; only the first without a token or when nothing listens), `rules hash`
 (the hash of the global rules from the settings; fails when the running server started with another
-one, reported in `/healthz`, i.e. it needs a restart; versions accepted since do not count), then the Claude Code items of the check (`hooks in user
+one, reported in `/healthz`, i.e. it needs a restart; versions accepted since do not count),
+`read-only token` (green `not issued (optional)` without the file; fails when the file is empty,
+on POSIX readable by others, holds the full token, or differs from the `read_token_id` the running
+server reports, i.e. it was issued or rotated without a restart, or was deleted while the server
+still accepts it; in external mode the external server's own, not checked), then the Claude Code items of the check (`hooks in user
 settings`, `hook timeout` (fails for relaybay hook entries that wait less than this version
 needs: 10 s for command and for http hooks; an older setup wrote 3 s and 2 s; for command hooks
 the desktop program's start-up notice points to Settings → Reconnect, as for a forwarder that
@@ -3546,17 +3600,34 @@ of this leaves the machine.
    others logs a warning). Required as `Authorization: Bearer` on `/mcp`, `/hooks` and `/api`
    ([notifications](#spec-desktop-notify)); the board's cookie is not enough there.
    `relaybay token --rotate` replaces it (restart the server).
+   A second, optional **read-only token** ([§3](#spec-read-token)) lives in `<data dir>/read-token`,
+   written the same way by `relaybay token --read-only` (`--rotate` for a new one) or the desktop
+   program's Settings; the server never creates it and reads it at start, so a new one needs a
+   restart. It is accepted only as `Authorization: Bearer` on `/mcp` and `/mcp/<role>`, for reads;
+   on `/hooks` and `/api` it gets `403` with `The read-only token is accepted on /mcp endpoints for
+   reads only.`, and the board pages, `/files/<id>` and `/login` do not know it (a sign-in page or
+   `401`). A `DELETE` on an MCP endpoint with it gets `403` too: it cannot end a session. A file
+   holding the full token is ignored with a warning that names the file, never the
+   value, and the read-only commands never show it, since it grants every write; the same holds
+   for the full token the running server loaded (its `/healthz` `token_id`), which it still accepts
+   after `relaybay token --rotate` until a restart: `relaybay token
+   --read-only` exits 2 with that warning (`--rotate` replaces it as usual), and the desktop
+   Settings show no value and offer to issue a token of its own without asking to confirm
+   (code: cli.py:cmd_read_token, desktop/settings_window.py:SettingsApi,
+   security.py:is_full_token). Rotating one token leaves the other file untouched. Neither value is logged or printed
+   in an answer.
    `/healthz` is public and returns `status`, `version`, `token_id` (a 12-hex-digit HMAC
-   fingerprint that reveals nothing about the token) and `rules_hash` (the rules in the config the
-   server started with, not the current version, [§6](#spec-rules-hash)).
+   fingerprint that reveals nothing about the token), `read_token_id` (the same fingerprint of the
+   read-only token the server loaded, `null` without one) and `rules_hash` (the rules in the config
+   the server started with, not the current version, [§6](#spec-rules-hash)).
 5. **Browser session.** `/login?token=…` (or the sign-in form) sets an `HttpOnly`, `SameSite=Strict`
    cookie (`Secure` over https, one year) derived from the token and redirects, so the token leaves
    the address bar. Browsers share cookies between the ports of one host, so every cookie name of the
    board carries the port of the request's `Host` (`relaybay_session_8765`,
    `relaybay_login_csrf_8765`, `relaybay_login_error_8765`, `relaybay_flash_8765`; no port there, the
    plain name) and a server beside another one does not sign you out of it; the access log redacts the `/login` query. Unauthenticated page visits redirect
-   to `/login?next=…` (only local paths are accepted as `next`). A Bearer header also works for the
-   board's URLs, except the board's own writes (project settings, policy, rules; [§2](#spec-board-repos)).
+   to `/login?next=…` (only local paths are accepted as `next`). A Bearer header with the full token
+   also works for the board's URLs, except the board's own writes (project settings, policy, rules; [§2](#spec-board-repos)).
 6. **CSRF.** Cookie-authenticated non-GET requests must be same-origin (`Origin`, or
    `Sec-Fetch-Site: same-origin`); board forms carry a CSRF token derived from the token; the sign-in
    form uses a double-submit nonce.
@@ -3585,7 +3656,7 @@ of this leaves the machine.
     without Claude Code's own environment variables, at most once until the session starts, and
     records `session.terminal_opened`.
 12. **Backups and updates:** a backup before a new version copies the database, `config.toml`,
-    `policy.json` and the `token` into `backups/` of the data folder (created 0700 on POSIX), so
+    `policy.json`, the `token` and the `read-token` (when issued) into `backups/` of the data folder (created 0700 on POSIX), so
     it is as sensitive as the data folder itself ([§13](#spec-backups)). An installer is run only
     after its SHA-256 matches `SHA256SUMS.txt` of the same release: that checks integrity, not
     authenticity, since nothing is signed; downloads come only from the project's GitHub release
@@ -3618,7 +3689,9 @@ Host allow-list), other users on the machine (token file permissions), other dev
 (loopback bind by default), agent output used as an attack on the board (no raw HTML, CSP).
 **Non-goals:** relaybay is not a sandbox and does not restrict what agents do on the machine (the
 guard, [§7](#spec-guard), only catches mistakes it can recognise); anyone
-with the token has full access (there are no accounts or roles); a LAN bind without a TLS proxy
+with the token has full access (there are no accounts; the read-only token is the one narrower
+credential, and it covers every project); text an agent pastes into a report cannot be redacted, so
+what the full token's sessions write is what the read-only token reads; a LAN bind without a TLS proxy
 exposes the token and cookie to the network; a process running as the same OS user can read the
 token file. The identity passed as `session` is for display, never for authorisation.
 
@@ -3628,7 +3701,7 @@ token file. The identity passed as `session` is for display, never for authorisa
 
 Settings come from defaults, then `config.toml` in the data directory, then `RELAYBAY_*` environment
 variables, then command-line flags. The data directory (per-user data dir via `platformdirs`, or
-`RELAYBAY_HOME` / `--home`) holds `relaybay.sqlite`, `token`, the optional `config.toml`, the
+`RELAYBAY_HOME` / `--home`) holds `relaybay.sqlite`, `token`, the optional `read-token` ([§3](#spec-read-token)), the optional `config.toml`, the
 optional global policy `policy.json` ([§7](#spec-policy)), `attachments/` (screenshots,
 [§1](#spec-attachments)), `last_version` and `backups/` (the backup before a new version,
 [§13](#spec-backups)). An invalid value stops the start with a
@@ -3731,6 +3804,7 @@ error names the tables. Dangling keys an older database already had are logged a
 | `0063_report_item` | `report_item` (`report_id` and `task_id` `ON DELETE CASCADE`, `kind` `finding` or `question`, `n` unique per report and kind, `title` (a question's text), `body`, `location`, `item_kind`, `area`, `question_default`, `backlog_id` `ON DELETE SET NULL` to `backlog_item`, `dismissed_at`, `dismissed_by`, `dismiss_reason`, `created_at`) with an index on `task_id` and a partial index of the open items ([§1](#spec-report-items)). Additive only |
 | `0064_time_log` | `time_mark` (`at`, `kind` `start`, `pause` or `switch`, `task_id`, `project_id` and `session_id` `ON DELETE SET NULL`, `task_key`, `label`, `actor`, `created_at`, `updated_at`; a check that a pause names no card and a start or switch exactly one of card and label) with indexes on (`at`, `id`) and `task_id`; `tracker_worklog` (`task_id`, `project_id`, `session_id` `ON DELETE SET NULL`, `task_key`, `day`, `minutes` -1440 to 1440 and not 0, `ref`, `reason`, `actor`, `created_at`) with an index on (`task_id`, `day`) ([§1](#spec-time-log)). Additive only |
 | `0065_task_areas` | `task_area` (`task_id`, `area_id`, both `ON DELETE CASCADE`, `position`; primary key on the task and the area, an index on `area_id`), filled from every `task.area_id` at position 0; `saved_filter.areas` (a JSON list of names) filled from `saved_filter.area` ([§1](#spec-areas)). The index `task_area` of 0048 is renamed `task_first_area` (tables and indexes share one namespace). Additive only: no area's id, name or colour changes. After a rollback to 0.18 and forward again, `task_area` does not see the area changes 0.18 made (`task.area_id`, `saved_filter.area`) |
+| `0066_hook_id_authors` | Data only: every author, actor and "by" column (`event.actor`, `report.author`, `comment.author`, `question.asked_by`, `approval.requested_by`, `plan_step.added_by`, `time_mark.actor`, `tracker_worklog.actor` and the others of that kind), `task.waiting_on`, `saved_filter.waiting_on` and `saved_filter.session`, and the `session` and `changes.waiting_on` fields of `event.payload` that start with a UUID followed by ` (in ` keep only what follows, without a closing `)` ([§4](#spec-hooks-linking)). Any other value, free text (bodies, reasons) and other payload fields stay as they are |
 
 What 0.12 left in the file unread was dropped by migrations 0058 and 0059 (above); only the
 run columns of `question` and `approval` and `backlog_item.intake_message_id` stay, as plain
@@ -3935,7 +4009,12 @@ window or, without one, the browser), Quiet notifications (a checkbox, [below](#
 absent with `notify = false`), Restart server (Reconnect for an external
 server), Logs (`<data dir>/logs/relaybay.log`, 5 x 1 MB, the login token redacted), Settings (Start
 at login, the data folder, the server and the update check in a local form, and Reconnect Claude
-Code, [below](#spec-desktop-setup); Check for updates),
+Code, [below](#spec-desktop-setup); Read-only token, which opens the same form: its panel says
+whether a [read-only token](#spec-read-token) is issued and its fingerprint, shows the value only on
+a click, and issues or rotates it (a rotation asks to confirm first) and then restarts the server; in external mode it says the
+external server issues its own. Save answers with this panel computed from the saved settings
+(another data folder or mode shows at once, before the restart ends), and a pending rotation
+confirmation never survives a Save or a refresh (code: desktop/settings_window.py:SettingsApi.save); Check for updates),
 Update to X.Y.Z when a newer release is out ([below](#spec-updates)) and Quit. When the port is taken the
 program starts no second server: the window names the holder (another relaybay and its version, or
 another program). One program per user: a second start shows the first one's window and exits;
@@ -4093,7 +4172,7 @@ else `data_dir` in `desktop.toml`, else the per-user data dir; changing `data_di
 With `server_mode = "external"` the program opens `server_url` with the token saved in
 `external-token` (0600) beside the file, and the CLI's `token`, `hook`, `setup` and `doctor` use
 that server too; `relaybay serve` and the program's own server ignore the mode,
-`relaybay token --rotate` is refused and a missing token is an error in `token` and `setup` (exit
+`relaybay token --rotate` and `relaybay token --read-only` are refused and a missing token is an error in `token` and `setup` (exit
 `2`). Plain `http://` to another machine is allowed with a warning (Settings, `desktop config`, the
 log): the token travels in clear text. `data_dir` must be an absolute path. A server never fails
 over `desktop.toml`: keys of a newer version are skipped, a broken file is a logged warning and its
@@ -4180,8 +4259,8 @@ the backup before a new version work as before.
 
 **Backup before a new version.** `<data>/last_version` holds the version that last started. When a
 database exists and `last_version` is missing or names another version, the server copies the
-database (SQLite's backup API, consistent while a WAL is live), `config.toml`, `policy.json` and
-`token` into `<data>/backups/<old>-to-<new>-<YYYYMMDD-HHMMSS>/` (local time, the clock of the log;
+database (SQLite's backup API, consistent while a WAL is live), `config.toml`, `policy.json`,
+`token` and `read-token` (when issued) into `<data>/backups/<old>-to-<new>-<YYYYMMDD-HHMMSS>/` (local time, the clock of the log;
 `unknown` when there was no
 `last_version` or it is not a version; `-2`, `-3` appended when the name is taken) before it
 migrates; `last_version` is written only after the migration succeeded. A step that already has
@@ -4236,6 +4315,7 @@ Print the access token and how to connect Claude Code.
 |---|---|---|
 | `--home` | `HOME` | Data directory. |
 | `--rotate` |  | Generate a new token. |
+| `--read-only` |  | The read-only token for other agents (MCP reads only, at /mcp/reader); issued on first use, a new one with --rotate. |
 
 ## `setup`
 

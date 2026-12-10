@@ -48,6 +48,7 @@ from relaybay.domain.errors import (
     NotFoundError,
     ValidationError,
 )
+from relaybay.domain.hooks import shown_author
 from relaybay.domain.models import Task
 from relaybay.domain.review import MB
 from relaybay.domain.rules import rules_markdown
@@ -345,7 +346,9 @@ def http_url(value: str | None) -> str | None:
     return value if HTTP_URL_RE.fullmatch(value) else None
 
 
-def build_router(service: Service, settings: Settings, token: str) -> APIRouter:
+def build_router(
+    service: Service, settings: Settings, token: str, read_token: str | None = None
+) -> APIRouter:
     router = APIRouter()
     templates = Jinja2Templates(directory=TEMPLATES_DIR)
     env = templates.env
@@ -381,6 +384,7 @@ def build_router(service: Service, settings: Settings, token: str) -> APIRouter:
     env.filters["hm_minutes"] = timelog.hm_minutes
     env.filters["tl_clock"] = lambda moment: timelog.clock(moment, service.timelog_tz)
     env.filters["markdown"] = render_markdown
+    env.filters["shown_author"] = shown_author
     env.filters["document"] = render_document
     env.filters["chars"] = doc_index.chars_label
     env.filters["http_url"] = http_url
@@ -598,11 +602,13 @@ def build_router(service: Service, settings: Settings, token: str) -> APIRouter:
         return detail
 
     @router.get("/healthz")
-    async def healthz() -> dict[str, str]:
+    async def healthz() -> dict[str, str | None]:
         return {
             "status": "ok",
             "version": __version__,
             "token_id": token_id(token),
+            # null: no read-only token issued, or issued after this server started.
+            "read_token_id": token_id(read_token) if read_token is not None else None,
             # What config.toml says, for `relaybay doctor`; accepted versions may differ.
             "rules_hash": service.config_rules.hash,
         }

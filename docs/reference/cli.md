@@ -37,6 +37,7 @@ Print the access token and how to connect Claude Code.
 |---|---|---|
 | `--home` | `HOME` | Data directory. |
 | `--rotate` |  | Generate a new token. |
+| `--read-only` |  | The read-only token for other agents (MCP reads only, at /mcp/reader); issued on first use, a new one with --rotate. |
 
 ## `setup`
 

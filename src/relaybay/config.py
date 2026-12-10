@@ -401,6 +401,11 @@ class Settings:
         return self.home / "token"
 
     @property
+    def read_token_path(self) -> Path:
+        """The read-only token for other agents (MCP reads only); absent until issued."""
+        return self.home / "read-token"
+
+    @property
     def config_path(self) -> Path:
         return self.home / "config.toml"
 

@@ -35,6 +35,14 @@ NOTIFICATION_STATUS = {
 # Events whose answer may carry `hookSpecificOutput.additionalContext` with owner comments.
 DELIVERY_EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse")
 CC_ID_MAX = 200
+# `<Claude Code session id> (in <session name>)`: authors and actors written before a hook id
+# passed as `session` stopped being taken as the caller's name; read as the session's name.
+# Migration 0066 rewrites the stored ones; the old writer cut long values to the name limit (no
+# closing paren) and kept newlines of a title.
+_HOOK_ID_AUTHOR = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} \(in (.+?)\)?",
+    re.IGNORECASE | re.DOTALL,
+)
 ACTIVITY_MAX = 200
 # The Claude desktop app runs Claude Code with its own session id (`local_<uuid>`) in this
 # variable; hooks inherit it. The forwarder adds it to SessionStart as HOST_SESSION_FIELD (http
@@ -166,18 +174,24 @@ def parse_message_recipient(payload: Any) -> str | None:
     return clean if clean and not _NOT_A_RECIPIENT.search(clean) else None
 
 
-def _strings(value: Any, out: list[str], budget: list[int], depth: int = 0) -> None:
+def _strings(
+    value: Any, out: list[str], budget: list[int], depth: int = 0, cut: list[bool] | None = None
+) -> None:
+    """The strings of `value`, `budget` characters at most; `cut` gets, per string, whether the
+    budget cut it short."""
     if budget[0] <= 0 or depth > _LAUNCH_DEPTH_MAX:
         return
     if isinstance(value, str):
         out.append(value[: budget[0]])
         budget[0] -= len(out[-1])
+        if cut is not None:
+            cut.append(len(out[-1]) < len(value))
     elif isinstance(value, dict):
         for item in value.values():
-            _strings(item, out, budget, depth + 1)
+            _strings(item, out, budget, depth + 1, cut)
     elif isinstance(value, list):
         for item in value:
-            _strings(item, out, budget, depth + 1)
+            _strings(item, out, budget, depth + 1, cut)
 
 
 def parse_launched_session(payload: Any) -> str | None:
@@ -205,9 +219,9 @@ def launch_card_keys(payload: Any, slugs: list[str]) -> set[str]:
 
 
 def launch_lead_keys(payload: Any, slugs: list[str]) -> set[str]:
-    """The card keys named in the first non-blank line of each string of a launch tool's input
-    (its title, the first line of its prompt): the card the launch is for, when the rest of the
-    text names other cards as context."""
+    """The card keys named in the first non-blank line of the launch tool's `prompt`: the card
+    the launch is for, when the rest of its input names other cards as context. No other field
+    (title, folder, branch) decides it."""
     return _launch_keys(payload, slugs, lead=True)
 
 
@@ -218,16 +232,27 @@ def _launch_keys(payload: Any, slugs: list[str], *, lead: bool) -> set[str]:
         return set()
     if payload.get("tool_name") not in LAUNCH_TOOLS:
         return set()
-    texts: list[str] = []
-    _strings(payload.get("tool_input"), texts, [LAUNCH_TEXT_MAX])
+    tool_input = payload.get("tool_input")
     if lead:
-        texts = [next((line for line in t.splitlines() if line.strip()), "") for t in texts]
+        tool_input = tool_input.get("prompt") if isinstance(tool_input, dict) else None
+    texts: list[str] = []
+    cut: list[bool] = []
+    _strings(tool_input, texts, [LAUNCH_TEXT_MAX], cut=cut)
     names = "|".join(re.escape(s) for s in sorted(set(slugs), key=len, reverse=True))
     # Not inside a longer word or slug: `x-acme-shop-12` names no card of `acme-shop`.
     pattern = re.compile(rf"(?<![\w-])({names})-(\d{{1,9}})(?!\w)", re.IGNORECASE)
-    return {
-        f"{m.group(1).lower()}-{int(m.group(2))}" for text in texts for m in pattern.finditer(text)
-    }
+    found: set[str] = set()
+    for text, short in zip(texts, cut, strict=True):
+        if lead:
+            line = next((line for line in text.splitlines() if line.strip()), "")
+            # Earlier lines are blank, so the first match is this line.
+            short = short and text.find(line) + len(line) == len(text)
+            text = line
+        for m in pattern.finditer(text):
+            # A key at the end of a string the budget cut may be a longer key's start.
+            if not (short and m.end() == len(text)):
+                found.add(f"{m.group(1).lower()}-{int(m.group(2))}")
+    return found
 
 
 def parse_hook(payload: Any) -> HookEvent | None:
@@ -298,3 +323,10 @@ def surface_question(cc_session_id: str, session_name: str) -> str:
         '{"session_surface": "desktop"} or {"session_surface": "terminal"},'
         f' session="{session_name}", hook_session="{cc_session_id}").'
     )
+
+
+def shown_author(name: str) -> str:
+    """An author or actor as shown: a stored `<hook id> (in <session>)` is the session's name,
+    so a hook id never reaches a reader; any other name as it is."""
+    match = _HOOK_ID_AUTHOR.fullmatch(name)
+    return match.group(1) if match else name

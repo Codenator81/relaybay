@@ -644,3 +644,16 @@ def test_docs_page(board: TestClient, token: str) -> None:
     )
     assert new.status_code == 303
     assert run_in_app(board, service.get_block, "house-style").scope == "global"
+
+
+async def test_mcp_decision_list_names_the_card_by_its_key(
+    live_server: Callable[[], LiveServer],
+) -> None:
+    """An empty answer filtered by a card given as its number or in another case names its key."""
+    live = live_server()
+    async with mcp_connect(live) as client:
+        await call(client, "project_upsert", slug="acme-shop")
+        await call(client, "task_create", project="acme-shop", title="Payouts")
+        for ref in ("1", "ACME-SHOP-1"):
+            empty = await call(client, "decision_list", project="acme-shop", task=ref)
+            assert empty.startswith("No decisions for acme-shop-1 "), empty

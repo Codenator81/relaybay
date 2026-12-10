@@ -13,6 +13,7 @@ form { display: grid; gap: 14px; max-width: 560px; }
 .status.bad { color: var(--bad); }
 #claude { margin-top: 18px; max-width: 560px; }
 #plan { max-height: 260px; overflow: auto; white-space: pre; font-size: 12px; }
+#reader { margin-top: 18px; max-width: 560px; }
 </style>
 </head>
 <body>
@@ -63,6 +64,17 @@ form { display: grid; gap: 14px; max-width: 560px; }
   <pre id="plan" hidden></pre>
   <p id="claude_status" class="status" role="status"></p>
 </div>
+<div id="reader" class="panel">
+  <h2>Read-only token (other agents)</h2>
+  <p class="muted">For an agent that should only read the board, such as Codex CLI or another MCP client: it connects to <code id="reader_url"></code> and runs the read tools only. Hooks, the board pages and the API do not accept it.</p>
+  <p id="reader_state"></p>
+  <div class="row">
+    <button class="btn" type="button" id="reader_reveal" hidden>Show token</button>
+    <button class="btn" type="button" id="reader_rotate">Issue token</button>
+  </div>
+  <input id="reader_token" readonly spellcheck="false" hidden>
+  <p id="reader_status" class="status" role="status"></p>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
 function showMode() { $("external").hidden = $("server_mode").value !== "external"; }
@@ -77,6 +89,50 @@ window.addEventListener("pywebviewready", async () => {
   $("autostart").checked = s.autostart;
   $("update_check").checked = s.update_check;
   showMode();
+  await showReader();
+});
+
+let readerConfirm = false;
+function sayReader(text, bad) { $("reader_status").textContent = text; $("reader_status").className = "status" + (bad ? " bad" : ""); }
+async function showReader(given) {
+  const info = given || await pywebview.api.read_token_info();
+  // A confirmation asked before a Save or a refresh never carries over to the new panel.
+  readerConfirm = false;
+  $("reader_token").hidden = true;
+  $("reader_token").value = "";
+  if (!info.ok) {
+    $("reader_state").textContent = info.message;
+    $("reader_reveal").hidden = true;
+    $("reader_rotate").hidden = true;
+    return;
+  }
+  $("reader_url").textContent = info.url;
+  $("reader_state").textContent = info.holds_full
+    ? "The token file holds the full token, so the server ignores it: issue a token of its own."
+    : info.issued ? "Issued (fingerprint " + info.id + ")." : "Not issued.";
+  $("reader_reveal").hidden = !info.issued;
+  $("reader_rotate").hidden = false;
+  $("reader_rotate").textContent = info.issued ? "Rotate token" : "Issue token";
+}
+$("reader_reveal").addEventListener("click", async () => {
+  const result = await pywebview.api.read_token_reveal();
+  if (!result.ok) { sayReader(result.message, true); return; }
+  $("reader_token").value = result.token;
+  $("reader_token").hidden = false;
+  $("reader_token").select();
+});
+$("reader_rotate").addEventListener("click", async () => {
+  $("reader_rotate").disabled = true;
+  const result = await pywebview.api.read_token_rotate(readerConfirm);
+  $("reader_rotate").disabled = false;
+  if (result.confirm) {
+    readerConfirm = true;
+    $("reader_rotate").textContent = "Confirm rotation";
+    sayReader(result.message, true);
+    return;
+  }
+  await showReader();
+  sayReader(result.message, !result.ok);
 });
 $("server_mode").addEventListener("change", showMode);
 $("browse").addEventListener("click", async () => {
@@ -97,6 +153,7 @@ $("form").addEventListener("submit", async (event) => {
   });
   $("token").value = "";
   say(result.message, !result.ok);
+  if (result.ok) await showReader(result.reader);
 });
 
 let planHash = "";

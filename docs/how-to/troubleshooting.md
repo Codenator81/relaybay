@@ -21,6 +21,7 @@ MCP registration. The exit code is `1` when an item fails. Pass the same `--home
 | `token file` missing | The server never ran with this data folder: start `relaybay serve` (with the same `--home`). |
 | `relaybay server` … another token | The server runs with another data folder, or the token was rotated without a restart. |
 | `rules hash` … restart | `config.toml` changed after the server started: restart `relaybay serve`. |
+| `read-only token` … restart | The read-only token was issued, rotated or deleted after the server started: restart the server. Holding the full token: run `relaybay token --read-only --rotate`. |
 | `Claude Code` | Not on `PATH`, or older than the minimum supported version: update Claude Code. |
 | `hooks in user settings` | Run `relaybay setup`, then `relaybay setup --apply --expect <hash>`. |
 | `hook timeout` | The hook entries come from an older `relaybay setup` with a shorter timeout, which cuts the approval check of a push short: run `relaybay setup`, then `relaybay setup --apply --expect <hash>` (the desktop program: Settings → Reconnect). |
@@ -86,6 +87,12 @@ Each data folder has its own token. `relaybay serve` prints the folder it uses (
 run `relaybay token` with the same `--home` (or `RELAYBAY_HOME`). `relaybay token` prints its folder
 and warns when the server on the port uses a different token (another folder, or a rotation without
 a restart). After `relaybay token --rotate`, restart the server and update the Claude Code entry.
+
+An agent with the read-only token gets `403` with "The read-only token is accepted on /mcp
+endpoints for reads only." on the hooks and `/api`, and a tool error that ends "Nothing changed."
+for any tool but the reader's: that is by design; give a session that must write the full token.
+Its `401` means the server has not loaded this token: run `relaybay token --read-only` to see the
+warning, then restart the server.
 
 ## The board does not show session status
 

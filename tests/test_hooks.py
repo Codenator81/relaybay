@@ -982,3 +982,230 @@ def test_launch_card_keys_reads_only_known_keys_in_strings() -> None:
     ) == (set())
     long = {"prompt": "x" * (64 * 1024) + " acme-shop-1"}
     assert launch_card_keys(launch(long), ["acme-shop"]) == set()  # past the bounded walk
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        # A worktree folder named after another card is not where the launch says its card.
+        {"cwd": "/worktrees/{one}", "prompt": "Fix checkout.\nYour card is {two}."},
+        # A stacked launch: the branch it is cut from names the parent card.
+        {
+            "title": "Checkout retry",
+            "prompt": "Fix checkout retry.\nCard {two}; stacked on {one}.",
+            "source_branch": "fix/{one}-payments",
+        },
+        {"prompt": "Fix checkout retry.\nCard {two}; stacked on {one}.", "branch_name": "{one}"},
+        {"title": "{one} follow-up", "prompt": "Fix checkout retry.\nCard {two}; after {one}."},
+    ],
+)
+async def test_only_the_prompts_first_line_picks_the_card_of_several(
+    service: Service, fields: dict[str, str]
+) -> None:
+    """Of several open cards, only the first line of `prompt` decides; a title, a folder or a
+    branch naming one of them does not."""
+    one, two = await coordinator_with_cards(service, "One", "Two")
+    tool_input = {k: v.format(one=one.key, two=two.key) for k, v in fields.items()}
+    await service.record_hook(launch(tool_input))
+    for task in (one, two):
+        assert (await service.get_task(task.key)).session_external_id == DESKTOP_A
+    assert (await launches(service))[-1]["unbound"] == "2 open cards named"
+
+
+async def test_a_title_or_branch_still_names_the_only_open_card(service: Service) -> None:
+    one, closed = await coordinator_with_cards(service, "One", "Closed")
+    await service.set_stage(closed.key, "done")
+    await service.record_hook(
+        launch({"title": "Retry", "prompt": "Fix it.", "branch_name": f"{one.key}-retry"})
+    )
+    assert (await service.get_task(one.key)).session_external_id == DESKTOP_B
+
+
+@pytest.mark.parametrize("named", [True, False])
+async def test_a_key_cut_by_the_scan_budget_names_no_card(service: Service, named: bool) -> None:
+    """The walk stops at 64 KiB: `acme-shop-10` cut to `acme-shop-1` is not card 1."""
+    cards = await coordinator_with_cards(service, *[f"C{i}" for i in range(1, 11)])
+    first, second, tenth = cards[0], cards[1], cards[9]
+    head = f"notes\nsee {second.key}\n" if named else "notes\n"
+    context = head + "x" * (64 * 1024 - len(head) - len(first.key))
+    await service.record_hook(launch({"context": context, "prompt": f"{tenth.key}: do it"}))
+    assert (await service.get_task(first.key)).session_external_id == DESKTOP_A
+    assert (await service.get_task(tenth.key)).session_external_id == DESKTOP_A
+    event = (await launches(service))[-1]
+    if named:  # the one whole key left is the only open card named
+        assert event.get("card") == second.key
+    else:
+        assert event["unbound"] == "no open card named"
+
+
+def test_launch_card_keys_drops_a_match_at_the_end_of_a_cut_string() -> None:
+    from relaybay.domain.hooks import launch_card_keys
+
+    pad = "x" * (64 * 1024 - len(" acme-shop-1")) + " "
+    whole = {"prompt": pad + "acme-shop-1"}
+    assert launch_card_keys(launch(whole), ["acme-shop"]) == {"acme-shop-1"}  # not cut
+    cut = {"prompt": pad + "acme-shop-10"}
+    assert launch_card_keys(launch(cut), ["acme-shop"]) == set()
+
+
+async def test_a_hook_id_passed_as_session_is_never_an_author(service: Service) -> None:
+    from relaybay.db import repo as db
+    from relaybay.mcp_server import format as fmt
+
+    [task] = await coordinator_with_cards(service, "Checkout")
+    await service.add_report(task.key, "inspected · S · x", session=CC_A, hook_session=CC_A)
+    [report] = await db.list_reports(service._r, task.id, 5)
+    assert report.author == DESKTOP_A
+    events = await service.events_since(0)
+    assert [e.actor for e in events if e.kind == "report.added"] == [DESKTOP_A]
+    assert all(CC_A not in (e.actor or "") for e in events)
+    assert CC_A not in fmt.task_detail(await service.task_detail(task.key))
+
+
+async def test_a_guessed_hook_id_passed_as_session_is_its_desktop_session(
+    service: Service,
+) -> None:
+    """The folder guess linked the id: passed as session and hook_session it is that desktop
+    session, now linked exactly, and never a new session named by the id."""
+    from relaybay.db import repo as db
+    from relaybay.mcp_server import format as fmt
+
+    await service.upsert_project("acme-shop", repo_path=CWD)
+    task = await service.create_task(
+        "acme-shop", "Checkout", stage="dev", session=DESKTOP_A, session_title="Checkout desk"
+    )
+    await service.record_hook(hook("Stop", CC_A))  # linked by the folder guess only
+    [row] = [r.session for r in await service.list_sessions() if r.session.cc_session_id == CC_A]
+    assert row.external_id == DESKTOP_A and not row.cc_exact
+    count = len(await service.list_sessions())
+    await service.add_report(task.key, "inspected · S · x", session=CC_A, hook_session=CC_A)
+    [report] = await db.list_reports(service._r, task.id, 5)
+    assert report.author == "Checkout desk"
+    events = await service.events_since(0)
+    assert [e.actor for e in events if e.kind == "report.added"] == ["Checkout desk"]
+    assert all(CC_A not in (e.actor or "") for e in events)
+    assert CC_A not in fmt.task_detail(await service.task_detail(task.key))
+    sessions = [r.session for r in await service.list_sessions()]
+    assert len(sessions) == count and all(s.name != CC_A for s in sessions)
+    [row] = [s for s in sessions if s.cc_session_id == CC_A]
+    assert row.external_id == DESKTOP_A and row.cc_exact
+    assert (await service.get_task(task.key)).session_external_id == DESKTOP_A
+
+
+async def test_a_report_and_its_stage_move_have_one_actor(service: Service) -> None:
+    [task] = await coordinator_with_cards(service, "Checkout")
+    await service.add_report_checked(
+        task.key, "changed · S · x", session="reviewer", hook_session=CC_A, stage="test"
+    )
+    events = await service.events_since(0)
+    [added] = [e.actor for e in events if e.kind == "report.added"]
+    [moved] = [e.actor for e in events if e.kind == "task.stage_changed"]
+    assert added == moved == f"reviewer (in {DESKTOP_A})"
+
+
+async def test_a_long_caller_name_keeps_the_session_it_is_in(service: Service) -> None:
+    from relaybay.db import repo as db
+    from relaybay.service import NAME_MAX
+
+    [task] = await coordinator_with_cards(service, "Checkout")
+    await service.add_report(task.key, "inspected · S · x", session="r" * 100, hook_session=CC_A)
+    [report] = await db.list_reports(service._r, task.id, 5)
+    assert report.author.endswith(f" (in {DESKTOP_A})") and len(report.author) <= NAME_MAX
+
+
+async def test_a_long_session_name_is_cut_inside_the_author(service: Service) -> None:
+    """A desktop session name near the limit: the caller's name and the closing paren stay."""
+    from relaybay.db import repo as db
+    from relaybay.service import NAME_MAX
+
+    [task] = await coordinator_with_cards(service, "Checkout")
+    await service.update_task(
+        task.key, {"next_step": "Pay"}, session=DESKTOP_A, session_title="d" * NAME_MAX
+    )
+    await service.add_report(task.key, "inspected · S · x", session="r" * 100, hook_session=CC_A)
+    [report] = await db.list_reports(service._r, task.id, 5)
+    caller, _, inner = report.author.partition(" (in ")
+    assert len(report.author) <= NAME_MAX and report.author.endswith(")")
+    assert caller and set(caller) == {"r"} and inner[:-1] and set(inner[:-1]) == {"d"}
+
+
+@pytest.mark.parametrize("hook_session", [CC_A, None])
+async def test_a_no_op_write_with_a_new_title_renames_the_session(
+    service: Service, hook_session: str | None
+) -> None:
+    await service.upsert_project("acme-shop", repo_path=CWD)
+    await service.record_hook(started(CC_A, DESKTOP_A))
+    task = await service.create_task(
+        "acme-shop",
+        "Checkout",
+        stage="dev",
+        next_step="Pay",
+        session=DESKTOP_A,
+        session_title="Old title",
+    )
+    saved = await service.update_task(
+        task.key,
+        {"next_step": "Pay"},
+        session=DESKTOP_A,
+        session_title="New title",
+        hook_session=hook_session,
+    )
+    assert saved.version == task.version
+    assert saved.session_name == "New title"
+    assert (await service.get_task(task.key)).session_name == "New title"
+    # An open board refreshes the session's row by this event: the card itself did not change.
+    last = (await service.events_since(0))[-1]
+    assert (last.kind, last.actor, last.payload.get("session")) == (
+        "session.seen",
+        "New title",
+        "New title",
+    )
+    # The board card and the task page of the bound card filter by project and key.
+    project = await service.get_project("acme-shop")
+    assert last.project_id == project.id
+    assert (last.payload.get("project"), last.payload.get("keys")) == ("acme-shop", [task.key])
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        (f"{CC_A} (in Checkout desk)", "Checkout desk"),
+        # The old writer cut the combined value to the name limit: no closing paren.
+        (f"{CC_A} (in Checkout desk with a long ti", "Checkout desk with a long ti"),
+        (f"{CC_A} (in Line one\nline two)", "Line one\nline two"),
+        (f"{CC_A} (in Fix the cart (UI))", "Fix the cart (UI)"),
+        ("reviewer (in Checkout desk)", "reviewer (in Checkout desk)"),
+        (f"x{CC_A} (in Checkout desk)", f"x{CC_A} (in Checkout desk)"),
+    ],
+)
+def test_shown_author_reads_every_legacy_hook_id_form(stored: str, shown: str) -> None:
+    from relaybay.domain.hooks import shown_author
+
+    assert shown_author(stored) == shown
+
+
+async def test_an_author_written_as_hook_id_in_a_session_prints_as_the_session(
+    service: Service,
+) -> None:
+    """Rows written before the fix carry `<hook id> (in <session>)`; every read shows only the
+    session's name, and nothing in the store changes."""
+    from relaybay.mcp_server import format as fmt
+
+    [task] = await coordinator_with_cards(service, "Checkout")
+    await service.add_report(task.key, "inspected · S · x", session="old", hook_session=CC_A)
+    await service.add_agent_comment(task.key, "a note", session="old")
+    legacy = f"{CC_A} (in Checkout desk)"
+    async with service._tx() as tx:
+        await tx.conn.execute("UPDATE report SET author = ?", (legacy,))
+        await tx.conn.execute("UPDATE event SET actor = ?", (legacy,))
+        await tx.conn.execute("UPDATE comment SET author = ?", (legacy,))
+    detail = fmt.task_detail(await service.task_detail(task.key))
+    events = fmt.events(await service.events_since(0), 0)
+    context = await service.task_context(task.key)
+    comments = fmt.comments(*await service.list_comments(task.key))
+    shown = (detail, events, context, comments)
+    assert all(CC_A not in text for text in shown)
+    assert all("Checkout desk" in text for text in (detail, events, comments))
+    async with service._tx() as tx:
+        cursor = await tx.conn.execute("SELECT author FROM report")
+        assert [row[0] for row in await cursor.fetchall()] == [legacy]

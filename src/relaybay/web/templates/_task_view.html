@@ -60,7 +60,7 @@
     <ol class="comment-list">
       {% for c in replies %}
       <li class="comment from-agent">
-        <header class="comment-head"><span class="comment-author">{{ "Agent" if c.author.startswith("local_") else c.author }}</span> <span class="muted"><time datetime="{{ c.created_at }}" data-age>{{ c.created_at|age }}</time></span></header>
+        <header class="comment-head"><span class="comment-author">{{ "Agent" if c.author.startswith("local_") else c.author|shown_author }}</span> <span class="muted"><time datetime="{{ c.created_at }}" data-age>{{ c.created_at|age }}</time></span></header>
         <div class="markdown comment-body">{{ c.body_md|markdown(detail.doc_refs) }}</div>
       </li>
       {% endfor %}
@@ -114,7 +114,7 @@
     <article class="report">
       <header class="report-head">
         {% with state = r.state, size = r.size %}{% include "_report_badges.html" %}{% endwith %}
-        <span class="muted">{{ r.author }} · <time datetime="{{ r.created_at }}" data-age>{{ r.created_at|age }}</time></span>
+        <span class="muted">{{ r.author|shown_author }} · <time datetime="{{ r.created_at }}" data-age>{{ r.created_at|age }}</time></span>
       </header>
       <div class="markdown">{{ r.body_md|markdown(detail.doc_refs) }}</div>
       {% with checks = detail.checks.get(r.id, []), warning = detail.marks_warning(r) %}{% include "_report_checks.html" %}{% endwith %}
@@ -126,7 +126,7 @@
       <summary class="report-head">
         {% with state = r.state, size = r.size %}{% include "_report_badges.html" %}{% endwith %}
         <span class="report-gist">{{ r.summary }}</span>
-        <span class="muted">{{ r.author }} · <time datetime="{{ r.created_at }}" data-age>{{ r.created_at|age }}</time></span>
+        <span class="muted">{{ r.author|shown_author }} · <time datetime="{{ r.created_at }}" data-age>{{ r.created_at|age }}</time></span>
       </summary>
       <div class="markdown">{{ r.body_md|markdown(detail.doc_refs) }}</div>
       {% with checks = detail.checks.get(r.id, []), warning = detail.marks_warning(r) %}{% include "_report_checks.html" %}{% endwith %}

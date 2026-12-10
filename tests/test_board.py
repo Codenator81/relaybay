@@ -655,3 +655,20 @@ def test_waiting_on_someone_else_keeps_its_chip(board: TestClient, seeded: str) 
     run_in_app(board, service.update_task, seeded, {"waiting_on": "reviewer"})
     card = board.get(f"/p/acme-shop/t/{seeded}/card").text
     assert 'class="chip waiting" title="Waiting on reviewer">waiting on reviewer</span>' in card
+
+
+def test_a_report_author_stored_as_hook_id_in_a_session_shows_the_session(
+    board: TestClient, seeded: str
+) -> None:
+    """Rows written before the fix carry `<hook id> (in <session>)`; the board shows only the
+    session's name."""
+    service: Service = board.app.state.service
+    hook_id = "8b0c1f6e-3a52-4c1e-9d44-0d6f2a7c9e11"
+
+    async def legacy() -> None:
+        async with service._tx() as tx:
+            await tx.conn.execute("UPDATE report SET author = ?", (f"{hook_id} (in Desk)",))
+
+    run_in_app(board, legacy)
+    view = board.get(f"/p/acme-shop/t/{seeded}/view").text
+    assert hook_id not in view and "Desk ·" in view

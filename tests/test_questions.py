@@ -15,6 +15,7 @@ from starlette.testclient import TestClient
 from relaybay.app import create_app
 from relaybay.config import Settings
 from relaybay.db import repo
+from relaybay.db.connection import connect
 from relaybay.domain import questions as qrules
 from relaybay.domain.errors import NotFoundError, ValidationError
 from relaybay.domain.models import Event
@@ -450,3 +451,39 @@ async def test_the_server_loop_closes_overdue_questions(svc: Service) -> None:
     finally:
         loop.cancel()
     assert (await svc.get_question(q.id)).status == "defaulted"
+
+
+async def test_an_answer_after_the_upgrade_waits_on_the_session_not_its_hook_id(
+    tmp_path: Path,
+) -> None:
+    """A question asked before 0.21 kept `<hook id> (in <session>)` as its asker; migration 0066
+    rewrites it, so the answer's waiting_on names the session."""
+    db = tmp_path / "relaybay.sqlite"
+    service = Service(db, coordinators=["coord"])
+    await service.start()
+    try:
+        await service.upsert_project("acme-shop", repo_path=str(tmp_path))
+        await service.create_task(
+            "acme-shop", "Checkout", stage="dev", session=DESKTOP_A, hook_session=RUN_CC
+        )
+        q = await ask(service, await started_run(service), blocking=True)
+        async with service._tx() as tx:
+            await tx.conn.execute(
+                "UPDATE question SET asked_by = ?", (f"{RUN_CC} (in Checkout desk)",)
+            )
+    finally:
+        await service.close()
+    conn = await connect(db)
+    try:
+        await conn.execute("PRAGMA user_version = 65")
+    finally:
+        await conn.close()
+
+    service = Service(db, coordinators=["coord"])
+    await service.start()
+    try:
+        await service.answer_question(q.id, text="Adyen")
+        task = await service.get_task("acme-shop-1")
+        assert task.waiting_on == "Checkout desk"
+    finally:
+        await service.close()

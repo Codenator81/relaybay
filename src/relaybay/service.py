@@ -1119,6 +1119,22 @@ async def _hook_id_session(conn: aiosqlite.Connection, value: str) -> Session | 
     return held if held is not None and (held.cc_exact or held.kind == "hook") else None
 
 
+def _hook_id_note(held: Session) -> None:
+    _note(
+        f"Note: {held.cc_session_id} is the hook session id of {held.name}; that session was"
+        " used. Pass it as hook_session, and your desktop id (local_...) or name as session."
+    )
+
+
+def _author_in(name: str, session_name: str) -> str:
+    """`<name> (in <session name>)` within NAME_MAX: the longer part is cut first, and the
+    caller's name keeps at least half the room, so neither part nor the paren is lost."""
+    room = NAME_MAX - len(" (in )")
+    keep = max(room - len(session_name), min(len(name), room // 2))
+    name = name[:keep]
+    return f"{name} (in {session_name[: room - len(name)]})"
+
+
 # A desktop session known before a launch counts as the one it started when the board met it
 # this long before the launch at most (its own first hook may come first).
 LAUNCH_NEW_SECONDS = 600
@@ -1802,6 +1818,14 @@ class Service:
         value = _clean_text(value, "session", NAME_MAX)
         if value is None:
             return None
+        if cc_id is not None and value == cc_id:
+            # Its own hook id as the name: the session the id is linked to, by the folder guess
+            # too, now exactly. A new row named by the id would take that session's bindings.
+            held = await repo.get_session_by_cc(tx.conn, resumable_id(cc_id) or cc_id)
+            if held is not None:
+                await repo.touch_session(tx.conn, held.id, tx.now)
+                _hook_id_note(held)
+                return await self._link_hook_session(tx, held, cc_id)
         if cc_id is not None and parse_session_id(value) is None:
             held = await self._desktop_of_hook_id(tx, value, cc_id)
             if held is not None:
@@ -1819,6 +1843,9 @@ class Service:
         held = await repo.get_session_by_cc(tx.conn, resumable_id(cc_id) or cc_id)
         if (
             held is None
+            # A hook id passed as the name is that id's own session (`_session_of_hook_id`),
+            # never an author named by the id.
+            or await _hook_id_session(tx.conn, name) is not None
             or not held.cc_exact
             or held.external_id is None
             or held.status == "ended"
@@ -1833,7 +1860,7 @@ class Service:
         )
         # The write is that session's (its card, its comments), but its author is the caller as
         # it named itself: another thread of the same desktop session is not that session (#286).
-        return dataclasses.replace(held, name=f"{name} (in {held.name})"[:NAME_MAX])
+        return dataclasses.replace(held, name=_author_in(name, held.name))
 
     async def _resolve_session(self, tx: _Tx, value: str, title: str | None) -> Session | None:
         title = _clean_text(title, "session_title", NAME_MAX)
@@ -1880,6 +1907,32 @@ class Service:
                 if link != existing.desktop_link:
                     changes["desktop_link"] = link
                 await repo.touch_session(tx.conn, existing.id, tx.now, changes)
+                if "name" in changes:
+                    # An open board shows the new name also when the write itself changes
+                    # nothing (an unchanged task_update with a new session_title). The card
+                    # and the task page filter by project and key, as in _session_events.
+                    by_project: dict[int, list[Task]] = {}
+                    for task in await repo.open_tasks_of_session(tx.conn, existing.id):
+                        by_project.setdefault(task.project_id, []).append(task)
+                    renamed = {"session": title, "session_external_id": external_id}
+                    if not by_project:
+                        await tx.event(
+                            "session.seen",
+                            title,
+                            project_id=existing.project_id,
+                            session_id=existing.id,
+                            **renamed,
+                        )
+                    for project_id, tasks in by_project.items():
+                        await tx.event(
+                            "session.seen",
+                            title,
+                            project_id=project_id,
+                            session_id=existing.id,
+                            project=tasks[0].project_slug,
+                            keys=[t.key for t in tasks],
+                            **renamed,
+                        )
             found = await repo.get_session_by_external_id(tx.conn, external_id)
         return found
 
@@ -1914,10 +1967,7 @@ class Service:
         if held is None:
             return None
         await repo.touch_session(tx.conn, held.id, tx.now)
-        _note(
-            f"Note: {held.cc_session_id} is the hook session id of {held.name}; that session was"
-            " used. Pass it as hook_session, and your desktop id (local_...) or name as session."
-        )
+        _hook_id_note(held)
         return held
 
     async def _bind(
@@ -2371,10 +2421,10 @@ class Service:
         id. The new desktop session exists from here (`launched_by` names the starter). When the
         start tool's input names exactly one open card, the new session is bound to it
         (`bound_by` `launch`) and the card's previous binding ends as `handed_over`; of several
-        open cards, the one named alone in a first line (the title, the prompt's first line) is
-        bound. The event names the card or why none was bound. Only card keys are read from the
-        input, and nothing of it is kept. A replayed hook adds a second row and binds nothing
-        new."""
+        open cards, the one named alone in the first non-blank line of its `prompt` is bound (no
+        other field decides). The event names the card or why none was bound. Only card keys are
+        read from the input, and nothing of it is kept. A replayed hook adds a second row and
+        binds nothing new."""
         async with self._tx() as tx:
             slugs = [p.slug for p in await repo.list_projects(tx.conn)]
             keys = launch_card_keys(payload, slugs)
@@ -4804,8 +4854,10 @@ class Service:
         hook_session: str | None,
         actor: str,
         rules: bool = True,
+        caller: Session | None = None,
     ) -> Saved:
-        """`rules=False`: the stage move is the owner's own archive act, checked by no rule."""
+        """`rules=False`: the stage move is the owner's own archive act, checked by no rule.
+        `caller`: the writing session, already resolved in this transaction (its actor name)."""
         links = links or {}
         if AREAS_ALIAS in changes:
             if "area" in changes:
@@ -4852,8 +4904,11 @@ class Service:
         if "deploy_notes" in diff and "deploy_done" not in clean and task.deploy_done:
             diff["deploy_done"] = False  # changed notes are a deploy not carried out yet
         if not diff and not any(links.values()):
-            if hook_session:  # a write that changes nothing still links the caller (#275)
+            renames = bool(session_title) and parse_session_id(str(session or "")) is not None
+            if caller is None and (hook_session or renames):
+                # A write that changes nothing still links the caller (#275) and renames it.
                 await self._session(tx, session, session_title, hook_session)
+                task = await self.get_task(task.id, tx.conn)
             return Saved(task, [])
         agent = diff.get("stage") == Stage.DONE and default_actor not in BOARD_ACTORS
         if agent:
@@ -4873,7 +4928,7 @@ class Service:
             if task.tracker_logged and "tracker_logged" not in clean
             else None
         )
-        sess = await self._session(tx, session, session_title, hook_session)
+        sess = caller or await self._session(tx, session, session_title, hook_session)
         session_id = sess.id if sess else None
         actor = sess.name if sess else default_actor
         # The mark belongs to the issue: a new key starts not logged unless the write says so.
@@ -5595,6 +5650,7 @@ class Service:
                     session_title=None,
                     hook_session=None,
                     actor=actor,
+                    caller=sess,
                 )
                 task, warnings, moved = saved.task, saved.warnings, saved.task.stage != before
                 if moved:
@@ -6709,6 +6765,9 @@ class Service:
         hook_session: str | None,
     ) -> None:
         if on == found.file_writable:
+            if hook_session:  # a switch that changes nothing still links the caller
+                async with self._tx() as tx:
+                    await self._session(tx, session, session_title, hook_session)
             return
         async with self._tx() as tx:
             sess = await self._session(tx, session, session_title, hook_session)
@@ -6995,12 +7054,14 @@ class Service:
                     raise ValidationError(
                         f"{known.project_slug}/{known.slug} lives in a file; it has no source_url."
                     )
-                if writes is not None:
+                # A switch that changes nothing before a text write leaves linking the caller
+                # to the write, which links only when it is saved or unchanged, not refused.
+                if writes is not None and (no_text or writes != known.file_writable):
                     await self._set_file_writes(
                         known, writes, why, default_actor, session, session_title, hook_session
                     )
-                    if no_text:
-                        return known
+                if writes is not None and no_text:
+                    return known
                 if not known.file_writable:
                     await self._refuse_file_write(known, section)
                 if no_text:
@@ -7805,6 +7866,8 @@ class Service:
                     raise ValidationError("'now' needs a card. Nothing changed.")
                 running = _running_mark(newest, now, tz)
                 if running is not None and running.task_id == card.id:
+                    if hook_session:  # a mark that writes nothing still links the caller
+                        await self._session(tx, session, session_title, hook_session)
                     return timelog.MarkResult(
                         running,
                         False,
@@ -7821,6 +7884,8 @@ class Service:
                 and newest.label == clean_label
                 and abs((moment - newest.at).total_seconds()) <= timelog.SAME_MARK_SECONDS
             ):
+                if hook_session:  # a mark that writes nothing still links the caller
+                    await self._session(tx, session, session_title, hook_session)
                 return timelog.MarkResult(
                     newest,
                     False,

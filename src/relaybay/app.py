@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -16,15 +17,30 @@ from relaybay.domain.errors import DomainError, NotFoundError
 from relaybay.domain.review import MB
 from relaybay.mcp_server.roles import ROLES
 from relaybay.mcp_server.server import build_mcp, mcp_routes, role_path
-from relaybay.security import SecurityMiddleware, load_or_create_token
+from relaybay.security import (
+    SecurityMiddleware,
+    load_or_create_token,
+    load_read_token,
+    same_secret,
+)
 from relaybay.service import Service
 from relaybay.web.api import build_api_router
 from relaybay.web.hooks import build_hooks_router
 from relaybay.web.routes import STATIC_DIR, build_router
 
+logger = logging.getLogger("relaybay")
+
 
 def create_app(settings: Settings) -> FastAPI:
     token = load_or_create_token(settings.token_path)
+    read_token = load_read_token(settings.read_token_path)
+    if read_token is not None and same_secret(read_token, token):
+        logger.warning(
+            "%s holds the full token, so it grants no read-only access and is ignored; run"
+            " 'relaybay token --read-only --rotate' for a token of its own.",
+            settings.read_token_path,
+        )
+        read_token = None
     service = Service(
         settings.db_path,
         desktop_link_template=settings.desktop_link_template,
@@ -37,7 +53,7 @@ def create_app(settings: Settings) -> FastAPI:
         policy_file=settings.policy_path,
         attachments_dir=settings.attachments_dir,
         attachment_roots=settings.attachment_roots,
-        protected_paths=[settings.token_path],
+        protected_paths=[settings.token_path, settings.read_token_path],
         attachment_max_bytes=settings.attachments_max_mb * MB,
         attachment_task_max_bytes=settings.attachments_task_max_mb * MB,
         plan_reminder_every=settings.plan_reminder_every,
@@ -112,9 +128,11 @@ def create_app(settings: Settings) -> FastAPI:
         )
     )
     app.include_router(build_api_router(service))
-    app.include_router(build_router(service, settings, token))
+    app.include_router(build_router(service, settings, token, read_token))
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-    app.add_middleware(SecurityMiddleware, token=token, allowed_hosts=allowed)
+    app.add_middleware(
+        SecurityMiddleware, token=token, allowed_hosts=allowed, read_token=read_token
+    )
 
     @app.exception_handler(DomainError)
     async def domain_error(request: Request, exc: DomainError) -> PlainTextResponse:

@@ -116,6 +116,34 @@ def test_never_creates_the_token(tmp_path: Path, claude_home: Path) -> None:
     assert not home.exists()
 
 
+def test_read_only_token_item(tmp_path: Path) -> None:
+    from relaybay.security import rotate_token, token_id
+
+    settings = load_settings(home=tmp_path, port=free_port(), environ={})
+    full = rotate_token(settings.token_path)
+    check = doctor._read_token_check
+    item = check(settings, full, {"read_token_id": None})
+    assert item.ok and "not issued" in item.detail
+    read = rotate_token(settings.read_token_path)
+    item = check(settings, full, {"read_token_id": token_id(read)})
+    assert item.ok and "private" in item.detail
+    assert check(settings, full, None).ok  # server down: only the file is checked
+    item = check(settings, full, {"read_token_id": None})
+    assert not item.ok and "restart" in item.detail  # issued after the start
+    item = check(settings, full, {"read_token_id": "0123456789ab"})
+    assert not item.ok and "rotated" in item.detail
+    settings.read_token_path.write_text(full, encoding="utf-8")
+    item = check(settings, full, {"read_token_id": None})
+    assert not item.ok and "holds the full token" in item.detail
+    never_the_value = full not in item.detail
+    assert never_the_value
+    settings.read_token_path.unlink()
+    item = check(settings, full, {"read_token_id": token_id(read)})
+    assert not item.ok and "deleted" in item.detail
+    settings.read_token_path.write_text(" ", encoding="utf-8")
+    assert not check(settings, full, None).ok
+
+
 def test_claude_code_version_is_checked() -> None:
     assert doctor._claude_check(NEW).ok
     old = doctor._claude_check(TOO_OLD)

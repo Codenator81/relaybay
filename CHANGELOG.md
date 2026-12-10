@@ -7,6 +7,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-10
+
+### Added
+
+- A read-only token for other agents (Codex CLI, any MCP client): `relaybay token --read-only` issues it in `<data dir>/read-token` (`--rotate` for a new one; the desktop program's Settings → Read-only token issues, shows and rotates it, asking to confirm a rotation, and restarts the server). It is accepted only on the MCP endpoints, where it runs the `/mcp/reader` tools and reads the resources and prompts; any other tool, also one called by name, is refused before it runs and nothing changes. `task_context` ignores its session arguments with it and saves nothing of the caller (a linked file document changed on disk may still be recorded, as by the document reads). The hooks and `/api` answer `403`; the board, `/files` and the login link do not accept it. The level is decided per HTTP request, so a full-token MCP session id does not lend its access, and the read-only token cannot close an MCP session (`DELETE` answers `403`). `/healthz` reports `read_token_id`, `relaybay doctor` checks the file against the running server (a file holding the full token, or the one the running server still accepts after a full rotation without a restart, is never shown: the command exits 2 and Settings offer a token of its own), and the backup before a new version copies it. The command prints the Codex CLI `config.toml` entry (`bearer_token_env_var`). With the full token nothing changes.
+
+### Fixed
+
+- A launch that names several open cards takes its card only from the first non-blank line of its `prompt`: a title, a working folder or a source branch naming another card (a stacked launch's parent) no longer binds the new session to that card; they still count when they name the only open card.
+- A card key at the end of a launch input cut by the 64 KiB scan limit is no longer read: `acme-shop-10` cut to `acme-shop-1` bound the wrong card.
+- A Claude Code hook id the board knows, passed as `session`, is never shown as an author or actor: the write is that id's own session under its own name; passed also as `hook_session`, it is the session the id is linked to, also when the hooks only guessed that link (now exact), and no new session takes that session's cards. Names written before the fix as `<hook id> (in <session>)` (also cut to the name limit without the closing paren, or with a newline) keep only the session's name: migration 0066 rewrites every author, actor and "by" column, `task.waiting_on`, saved filters and the `session` and `changes.waiting_on` fields of event payloads, and the MCP answers and the board read any value it does not reach the same way. An answer to a question asked before the fix waits on the session, not the hook id.
+- `report_add` with `stage` names the same actor on the stage move as on the report (`<name> (in <session>)` for a new name with a desktop session's hook id); a long caller or session name is cut so both parts and the closing paren stay within the name limit.
+- Settings → Read-only token after Save shows the token of the saved data folder or mode at once (it read the old settings until the restart finished), and a rotation confirmation asked before a Save or a refresh no longer carries over: the next click asks again.
+- `decision_list` with a card given as a number or in another case names the card by its key in an empty answer.
+- The same time mark again within a minute, and a `doc_update` `file_writes` switch that changes nothing (unless the text write that comes with it is refused), link the caller's `hook_session` like other writes that change nothing; an unchanged `task_update` with a new `session_title` renames the session and answers with the new name. A desktop session renamed by `session_title` publishes `session.seen` with the new name and, per project, the keys of its open cards, so an open board card, card dialog and task page show it.
+
 ## [0.20.0] - 2026-12-08
 
 ### Added
@@ -1291,7 +1307,8 @@ image), with Claude Code hooks for live session status, working rules served to 
 - A long session title no longer widens a card past its column: the session badge shrinks with an
   ellipsis and shows the full title on hover.
 
-[Unreleased]: https://github.com/Codenator81/relaybay/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/Codenator81/relaybay/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/Codenator81/relaybay/releases/tag/v0.21.0
 [0.20.0]: https://github.com/Codenator81/relaybay/releases/tag/v0.20.0
 [0.19.3]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.3
 [0.19.2]: https://github.com/Codenator81/relaybay/releases/tag/v0.19.2

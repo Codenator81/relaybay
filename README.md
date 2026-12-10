@@ -363,6 +363,10 @@ logged, the project falls back to the global rules, and `rules_get` and `project
 
 `relaybay token --rotate` creates a new token; restart the server and update the Claude Code entry.
 
+`relaybay token --read-only` issues a second token for agents that should only read the board
+(Codex CLI and other MCP clients): it runs the read tools over MCP and nothing else
+([Other agents](https://codenator81.github.io/relaybay/connect-claude-code/#other-agents-codex-cli)).
+
 ### Troubleshooting: "token not valid"
 
 Each data folder has its own token. `relaybay serve` prints the folder it uses (`Data folder: …`);
@@ -406,6 +410,8 @@ everything else in one command ([troubleshooting](https://codenator81.github.io/
   never cut.
 - **0.20.0, step order** — a plan step goes in at a position or moves (`plan_step_move`) on an
   accepted plan without re-acceptance; statuses and checkpoints are kept.
+- **0.21.0, read-only token** — a second token for other agents (Codex CLI) that only reads the
+  board over MCP; every write is refused in the server.
 - **1.0** — a stable MCP contract, complete documentation, a migration path, tested on three
   operating systems.
 

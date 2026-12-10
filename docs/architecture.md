@@ -2,7 +2,8 @@
 
 How relaybay is built. Behaviour is specified in [SPEC.md](SPEC.md); upcoming work is in the
 [roadmap](ROADMAP.md) and the [design documents](design/index.md); single decisions are ADRs
-([HTMX + SSE](adr/0001-htmx-sse.md), [desktop shell](adr/0002-desktop-shell.md)).
+([HTMX + SSE](adr/0001-htmx-sse.md), [desktop shell](adr/0002-desktop-shell.md),
+[read-only token](adr/0003-read-only-token.md)).
 
 ## Goal and boundaries
 
@@ -303,8 +304,11 @@ Server-rendered Jinja2 + htmx, no build step and no Node toolchain
 ## Security layers
 
 Host allow-list → Origin check → token (`/mcp`, `/hooks`, `/api`) or cookie (board) → CSRF for
-cookie writes → security headers (CSP `default-src 'self'`) → untrusted-content rendering. Details,
-threat model and non-goals: [SPEC §9](SPEC.md#spec-security).
+cookie writes → security headers (CSP `default-src 'self'`) → untrusted-content rendering. The
+optional read-only token passes only on `/mcp` and `/mcp/<role>`, where the middleware marks the
+request and `RoleServer` runs only the reader's tools for it
+([ADR-0003](adr/0003-read-only-token.md)). Details, threat model and non-goals:
+[SPEC §9](SPEC.md#spec-security).
 
 ## Packaging and cross-platform
 

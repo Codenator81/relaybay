@@ -102,7 +102,8 @@ def backup_before_upgrade(
             closing(sqlite3.connect(target / settings.db_path.name)) as copy,
         ):
             source.backup(copy)
-        for path in (settings.config_path, settings.policy_path, settings.home / "token"):
+        tokens = (settings.home / "token", settings.read_token_path)
+        for path in (settings.config_path, settings.policy_path, *tokens):
             if path.is_file():
                 shutil.copy2(path, target / path.name)
     except BaseException:

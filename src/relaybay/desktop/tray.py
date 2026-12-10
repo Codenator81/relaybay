@@ -73,6 +73,7 @@ def build_menu(state: MenuState) -> tuple[Entry, ...]:
                 Entry("Start at login", "toggle_autostart", checked=state.autostart),
                 Entry("Data folder...", "open_settings"),
                 Entry("Server...", "open_settings"),
+                Entry("Read-only token...", "open_settings"),
                 Entry("Check for updates", "check_updates"),
             ),
         ),

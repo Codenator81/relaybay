@@ -52,6 +52,14 @@ def test_first_start_with_an_old_database_backs_up(data: Settings) -> None:
     assert rows(target / "relaybay.sqlite") == ["before"]
 
 
+def test_the_read_only_token_is_backed_up_when_issued(data: Settings) -> None:
+    data.read_token_path.write_text("r", encoding="utf-8")
+    target = backup.backup_before_upgrade(data, "0.6.0", now=T0)
+    assert target is not None
+    assert (target / "read-token").read_text(encoding="utf-8") == "r"
+    assert (target / "token").is_file()
+
+
 def test_same_version_copies_nothing(data: Settings) -> None:
     backup.record_version(data.home, "0.6.0")
     assert backup.backup_before_upgrade(data, "0.6.0") is None

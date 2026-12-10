@@ -8,6 +8,7 @@ every attribute here starts with an underscore.
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from relaybay.desktop.server_thread import healthz
 from relaybay.desktop.settings import (
     SERVER_MODES,
     DesktopSettings,
@@ -22,10 +23,25 @@ from relaybay.desktop.settings import (
 )
 from relaybay.desktop.window import background_color
 from relaybay.machine_setup import SetupError, format_plan
+from relaybay.security import is_full_token, load_read_token, rotate_token, token_id
 from relaybay.web.routes import STATIC_DIR
 
 if TYPE_CHECKING:
+    from relaybay.config import Settings
     from relaybay.desktop.app import DesktopController
+
+
+FULL_TOKEN_IN_READ_FILE = (
+    "The read-only token file holds the full token (or the one the running server still accepts),"
+    " so the server ignores it: issue a token of its own (Issue token)."
+)
+
+
+def holds_full_token(read: str, settings: "Settings") -> bool:
+    """`is_full_token`, also against the full token the running server loaded: after a full
+    rotation without a restart it still accepts the old one."""
+    running = (healthz(settings.base_url) or {}).get("token_id")
+    return is_full_token(read, settings.token_path, running if isinstance(running, str) else None)
 
 
 def page_html() -> str:
@@ -108,9 +124,16 @@ class SettingsApi:
         warning = cleartext_warning(after)
         note = f" Warning: {warning}" if warning else ""
         if not server_changed:
-            return {"ok": True, "message": "Saved." + note}
+            return {"ok": True, "message": "Saved." + note, "reader": self.read_token_info()}
+        # Read the saved settings before the restart thread does, so the read-only panel and its
+        # buttons act on the new data folder or mode at once.
+        controller.load()
         controller.restart_async()
-        return {"ok": True, "message": "Saved. The server restarts with the new settings." + note}
+        return {
+            "ok": True,
+            "message": "Saved. The server restarts with the new settings." + note,
+            "reader": self.read_token_info(),
+        }
 
     def reconnect_plan(self) -> dict[str, Any]:
         """The plan and diff, exactly as `relaybay setup` prints them; nothing is written."""
@@ -132,6 +155,74 @@ class SettingsApi:
         except (SetupError, ValueError, OSError) as exc:
             return {"ok": False, "message": str(exc)}
         return {"ok": True, "message": message}
+
+    def _embedded(self) -> tuple["Settings | None", str]:
+        """The embedded server's settings (its read-only token file), or None and why not."""
+        controller = self._controller
+        if controller.external:
+            return (
+                None,
+                "The external server issues its own: run 'relaybay token --read-only' there.",
+            )
+        if controller.settings is None:
+            return None, "The settings could not be read."
+        return controller.settings, ""
+
+    def read_token_info(self) -> dict[str, Any]:
+        """Whether a read-only token is issued and its fingerprint; never the value."""
+        settings, why = self._embedded()
+        if settings is None:
+            return {"ok": False, "message": why}
+        read = load_read_token(settings.read_token_path)
+        # A file holding the full token is no read-only token: not issued, and no fingerprint.
+        holds_full = read is not None and holds_full_token(read, settings)
+        if holds_full:
+            read = None
+        return {
+            "ok": True,
+            "issued": read is not None,
+            "holds_full": holds_full,
+            "id": token_id(read) if read is not None else "",
+            "url": f"{settings.base_url}/mcp/reader",
+        }
+
+    def read_token_reveal(self) -> dict[str, Any]:
+        """The value, only on the owner's click."""
+        settings, why = self._embedded()
+        if settings is None:
+            return {"ok": False, "message": why}
+        read = load_read_token(settings.read_token_path)
+        if read is None:
+            return {"ok": False, "message": "No read-only token yet: issue one."}
+        if holds_full_token(read, settings):
+            return {"ok": False, "message": FULL_TOKEN_IN_READ_FILE}
+        return {"ok": True, "token": read}
+
+    def read_token_rotate(self, confirmed: bool = False) -> dict[str, Any]:
+        """Issue a new read-only token (the old one stops working) and restart the server, which
+        reads the file only at start. Replacing an issued token needs `confirmed`: the first
+        click only asks, since the rotation cuts every client of the old token and restarts."""
+        settings, why = self._embedded()
+        if settings is None:
+            return {"ok": False, "message": why}
+        read = load_read_token(settings.read_token_path)
+        # A file holding the full token serves no read-only client, so replacing it cuts none.
+        if not confirmed and read is not None and not holds_full_token(read, settings):
+            return {
+                "ok": False,
+                "confirm": True,
+                "message": "The current read-only token stops working at once and the server"
+                " restarts, dropping open connections. Click Confirm rotation to go on.",
+            }
+        try:
+            rotate_token(settings.read_token_path)
+        except OSError as exc:
+            return {"ok": False, "message": str(exc)}
+        self._controller.restart_async()
+        return {
+            "ok": True,
+            "message": "A new read-only token is issued; the server restarts to use it.",
+        }
 
     def close(self) -> None:
         if self._window is not None:

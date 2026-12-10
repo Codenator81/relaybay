@@ -345,7 +345,9 @@
     if (live.dataset.task) {
       // A hook status comes every few seconds while the session works: only the view (with its
       // state line) is refetched, never the page.
-      if (data.kind === "session.status_changed" || data.kind === "session.terminal_opened") {
+      // A rename (session.seen) shows the new name in the same state line.
+      if (data.kind === "session.status_changed" || data.kind === "session.terminal_opened" ||
+          data.kind === "session.seen") {
         if ((data.keys || []).indexOf(live.dataset.task) !== -1) {
           unlessAnswering(document, "task-state", function () {
             queue(document.querySelector(".task-view"));
@@ -448,7 +450,8 @@
     }
     // Every page listens to all projects (the Inbox count); the board only to its own.
     if (data.project !== live.dataset.project) return;
-    if ((data.kind === "session.status_changed" || data.kind === "session.terminal_opened") &&
+    if ((data.kind === "session.status_changed" || data.kind === "session.terminal_opened" ||
+         data.kind === "session.seen") &&
         dialog && dialog.open &&
         (data.keys || []).indexOf(dialog.dataset.key) !== -1) {
       unlessAnswering(dialog, "dialog-state", function () {
@@ -511,6 +514,7 @@
         queue(card(data.key));
         break;
       case "session.status_changed":
+      case "session.seen":  // a rename: the card's session tooltip
         // One event names every bound task of this project; a card not on the board is skipped.
         (data.keys || []).forEach(function (key) { queue(card(key)); });
         break;
