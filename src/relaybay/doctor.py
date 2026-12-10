@@ -29,6 +29,7 @@ from relaybay.machine_setup import (
     run_quiet,
     server_checks,
 )
+from relaybay.security import same_secret, token_id
 
 MIN_PYTHON = (3, 12)
 SPOOL_LATE = timedelta(minutes=10)  # spooled events older than this: the server stays away
@@ -78,6 +79,37 @@ def _token_check(settings: Settings) -> tuple[Check, str | None]:
     if os.name == "posix" and path.stat().st_mode & 0o077:
         return Check(False, "token file", f"{path} is readable by others; chmod 600 it"), token
     return Check(True, "token file", f"{path} (private)"), token
+
+
+def _read_token_check(settings: Settings, full: str | None, health: dict[str, Any] | None) -> Check:
+    """The optional read-only token: its file, and whether the running server loaded it."""
+    name = "read-only token"
+    if settings.external_url:
+        return Check(True, name, "the external server's own; not checked here")
+    path = settings.read_token_path
+    running = health.get("read_token_id") if health is not None else None
+    if not path.is_file():
+        if running is not None:
+            detail = f"{path} was deleted, but the server still accepts it: restart the server"
+            return Check(False, name, detail)
+        return Check(True, name, "not issued (optional; 'relaybay token --read-only' issues it)")
+    read = path.read_text(encoding="utf-8").strip()
+    if not read:
+        return Check(False, name, f"{path} is empty; run 'relaybay token --read-only --rotate'")
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        return Check(False, name, f"{path} is readable by others; chmod 600 it")
+    if full is not None and same_secret(read, full):
+        detail = (
+            f"{path} holds the full token and is ignored; run 'relaybay token --read-only --rotate'"
+        )
+        return Check(False, name, detail)
+    if health is not None and running != token_id(read):
+        detail = (
+            f"{path} is not the one the server uses (rotated or issued without a restart);"
+            " restart the server"
+        )
+        return Check(False, name, detail)
+    return Check(True, name, f"{path} (private)")
 
 
 def _healthz(opener: OpenerDirector, base_url: str) -> dict[str, Any] | None:
@@ -268,6 +300,7 @@ def doctor_checks(
         checks.extend(server_checks(base_url=settings.base_url, token=token, opener=opener))
         health = _healthz(opener, settings.base_url)
     checks.append(_rules_check(settings, health))
+    checks.append(_read_token_check(settings, token, health))
     checks.extend(
         config_checks(
             base_url=settings.base_url,

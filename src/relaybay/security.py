@@ -31,6 +31,14 @@ SECURITY_HEADERS = [
 ]
 
 TOKEN_PREFIXES = ("/mcp", "/api", "/hooks")
+# The middleware marks every MCP request it lets through with the token's access level; the MCP
+# guard (mcp_server/server.py `request_access`) reads the mark per request, a missing one as READ.
+ACCESS_KEY = "relaybay.access"
+FULL = "full"
+READ = "read"
+# No "token:" in the text: the board's secret filter refuses it when a report quotes the answer.
+READ_TOKEN_REFUSED = "The read-only token is accepted on /mcp endpoints for reads only."
+READ_TOKEN_NO_CLOSE = "The read-only token cannot close an MCP session; it ends when idle."
 PUBLIC_PATHS = ("/healthz", "/login", "/favicon.ico")
 PUBLIC_PREFIXES = ("/static/",)
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
@@ -71,6 +79,21 @@ def load_or_create_token(path: Path) -> str:
     return rotate_token(path)
 
 
+def load_read_token(path: Path) -> str | None:
+    """The read-only token, or None when it was never issued: unlike the full token, serving
+    never creates it (`relaybay token --read-only` does)."""
+    if not path.is_file():
+        return None
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        logger.warning("Token file %s is readable by other users; run 'chmod 600 %s'.", path, path)
+    return path.read_text(encoding="utf-8").strip() or None
+
+
+def is_mcp_path(path: str) -> bool:
+    """`/mcp` and its role endpoints, not a path that only starts with the same letters."""
+    return path == "/mcp" or path.startswith("/mcp/")
+
+
 def rotate_token(path: Path) -> str:
     token = secrets.token_urlsafe(32)
     _write_private(path, token)
@@ -107,6 +130,18 @@ def same_secret(a: str | None, b: str) -> bool:
     return a is not None and hmac.compare_digest(a.encode(), b.encode())
 
 
+def is_full_token(read: str, token_path: Path, running_id: str | None = None) -> bool:
+    """A read-only token file that holds the full token (copied by hand): the server ignores it,
+    and read-only commands must not show it, since it grants every write. `running_id` is the
+    running server's `token_id`: after a full rotation without a restart it still accepts the
+    old full token, which no longer matches the file."""
+    if running_id is not None and hmac.compare_digest(token_id(read), running_id):
+        return True
+    return token_path.is_file() and same_secret(
+        read, token_path.read_text(encoding="utf-8").strip()
+    )
+
+
 # --- Host / Origin ---------------------------------------------------------
 
 
@@ -131,9 +166,17 @@ def origin_host(origin: str) -> str | None:
 class SecurityMiddleware:
     """Pure ASGI so streaming responses (SSE, MCP) pass through untouched."""
 
-    def __init__(self, app: ASGIApp, *, token: str, allowed_hosts: list[str]) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        token: str,
+        allowed_hosts: list[str],
+        read_token: str | None = None,
+    ) -> None:
         self.app = app
         self.token = token
+        self.read_token = read_token
         self.allowed_hosts = set(allowed_hosts)
         self.cookie = session_cookie_value(token)
 
@@ -171,14 +214,23 @@ class SecurityMiddleware:
 
         bearer = _bearer(headers.get("authorization"))
         if path.startswith(TOKEN_PREFIXES):
-            if not same_secret(bearer, self.token):
-                return PlainTextResponse(
-                    "Missing or invalid token. Send 'Authorization: Bearer <token>';"
-                    " run 'relaybay token' to see it.",
-                    status_code=401,
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            return None
+            if same_secret(bearer, self.token):
+                scope[ACCESS_KEY] = FULL
+                return None
+            if self.read_token is not None and same_secret(bearer, self.read_token):
+                if not is_mcp_path(path):
+                    return PlainTextResponse(READ_TOKEN_REFUSED, status_code=403)
+                if method == "DELETE":
+                    # The SDK ends any session whose id it is given, whoever opened it.
+                    return PlainTextResponse(READ_TOKEN_NO_CLOSE, status_code=403)
+                scope[ACCESS_KEY] = READ
+                return None
+            return PlainTextResponse(
+                "Missing or invalid token. Send 'Authorization: Bearer <token>';"
+                " run 'relaybay token' to see it.",
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
         if same_secret(bearer, self.token):
             # A browser never attaches this header on its own, so CSRF does not apply.

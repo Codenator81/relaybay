@@ -15,7 +15,7 @@ from mcp.types import Tool as MCPTool
 from pydantic import Field
 from starlette.routing import BaseRoute
 
-from relaybay import __version__
+from relaybay import __version__, security
 from relaybay.domain import backlog, report_items
 from relaybay.domain.errors import DomainError, NotFoundError, ValidationError
 from relaybay.domain.rules import Rules
@@ -263,9 +263,29 @@ DOC_PATH = (
 )
 
 
+def request_access(context: Any) -> str:
+    """FULL or READ for the call `context` carries, from the mark SecurityMiddleware put on the
+    HTTP request that delivered it: decided per request, as an MCP session is not tied to a
+    token. An HTTP request without the mark is READ (fail closed); no request at all is an
+    in-process call, FULL, which holds only while no stdio transport is served (`mcp_routes`)."""
+    try:
+        request = context.request_context.request if context is not None else None
+    except ValueError:  # the SDK's Context outside a request
+        request = None
+    if request is None:
+        return security.FULL
+    scope = getattr(request, "scope", None)
+    return (
+        security.FULL
+        if isinstance(scope, Mapping) and scope.get(security.ACCESS_KEY) == security.FULL
+        else security.READ
+    )
+
+
 class RoleServer(MCPServer):
-    """An MCPServer whose tools/list shows only its role's tools (roles.py); a tool left out
-    still runs when called by name. `role=None` is the full set."""
+    """An MCPServer whose tools/list shows only its role's tools (roles.py); with the full token a
+    tool left out still runs when called by name. The read-only token runs only the allow-lists
+    of roles.py on every endpoint, refused before anything runs. `role=None` is the full set."""
 
     def __init__(self, role: str | None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -281,6 +301,13 @@ class RoleServer(MCPServer):
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         """The SDK drops an argument the tool does not take without a word. A write with one
         is refused before it runs (nothing changes); a read runs and its answer names them."""
+        stripped = False
+        if request_access(context) == security.READ:
+            if name not in roles.READ_TOKEN_TOOLS:
+                raise ToolError(roles.read_token_refusal("tool", name))
+            dropped = roles.READ_TOKEN_STRIPPED.get(name, ())
+            stripped = any(arguments.get(k) is not None for k in dropped)
+            arguments = {k: v for k, v in arguments.items() if k not in dropped}
         tool = self._tool_manager.get_tool(name)
         unknown = unknown_arguments(tool.parameters, arguments) if tool is not None else []
         writes = tool is not None and not (
@@ -292,7 +319,35 @@ class RoleServer(MCPServer):
         if unknown and isinstance(result, CallToolResult) and not result.is_error:
             note = f"Ignored unknown parameter(s): {', '.join(unknown)}."
             result.content.append(TextContent(type="text", text=note))
+        if stripped and isinstance(result, CallToolResult) and not result.is_error:
+            result.content.append(TextContent(type="text", text=roles.READ_TOKEN_STRIPPED_NOTE))
         return result
+
+    async def read_resource(self, uri: Any, context: Any = None) -> Any:
+        if request_access(context) == security.READ:
+            key = self._resource_key(str(uri))
+            if key is not None and key not in roles.READ_TOKEN_RESOURCES:
+                # Only an MCPError keeps its message (see `prompt_context`).
+                raise MCPError(INVALID_PARAMS, roles.read_token_refusal("resource", str(uri)))
+        return await super().read_resource(uri, context)
+
+    def _resource_key(self, uri: str) -> str | None:
+        """The registered URI or URI template `uri` reads, in the SDK's lookup order; None when
+        nothing matches (the SDK answers that it is unknown)."""
+        for resource in self._resource_manager.list_resources():
+            if str(resource.uri) == uri:
+                return str(resource.uri)
+        for template in self._resource_manager.list_templates():
+            if template.parsed_template.match(uri) is not None:
+                return template.uri_template
+        return None
+
+    async def get_prompt(
+        self, name: str, arguments: dict[str, Any] | None = None, context: Any = None
+    ) -> Any:
+        if request_access(context) == security.READ and name not in roles.READ_TOKEN_PROMPTS:
+            raise MCPError(INVALID_PARAMS, roles.read_token_refusal("prompt", name))
+        return await super().get_prompt(name, arguments, context)
 
 
 def unknown_arguments(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> list[str]:
@@ -1317,7 +1372,9 @@ def build_mcp(
                 limit=limit,
             )
         )
-        return fmt.decisions(proj, items, query, (task or "").strip() or None)
+        # The card by its key, whether it was given as a number or in another case.
+        card = (await run(service.get_task(task))).key if (task or "").strip() else None
+        return fmt.decisions(proj, items, query, card)
 
     @write
     async def memory_add(
@@ -3060,6 +3117,9 @@ def mcp_routes(
     The routes are added to the main app instead of `Mount("/mcp", ...)`, which would answer
     `/mcp` with a redirect to `/mcp/`. The caller must run every server's
     `session_manager.run()` in its lifespan.
+
+    Streamable HTTP is the only transport served: `request_access` treats a call without an HTTP
+    request as in-process and full, so a stdio or other transport needs its own access mark.
     """
     if isinstance(servers, MCPServer):
         servers = {"/mcp": servers}

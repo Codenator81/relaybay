@@ -295,6 +295,13 @@ Not planned: project managers and a Managers page (the owner, 2026-11-16).
 |---|---|---|
 | `plan_step_add` at a position (`after` / `before`) and `plan_step_move` on an accepted plan, without re-acceptance; steps renumbered 1..N with their status and checkpoint; a move is one `~` line in the history | done | [SPEC](SPEC.md#spec-plan-order) |
 
+## 0.21.0 — read-only token (released 2026-12-10)
+
+| Item | Status | Design |
+|---|---|---|
+| A read-only token for other agents (Codex CLI, any MCP client): only the reader's tools on the MCP endpoints, any write refused before it runs, decided per request; issued, shown and rotated by `relaybay token --read-only` and the desktop Settings | done | [SPEC §3](SPEC.md#spec-read-token), [ADR-0003](adr/0003-read-only-token.md) |
+| A launch takes its card only from the prompt's first line; a key cut at the scan limit is not read; a hook id is never shown as an author; a report and its stage move share one actor; no-op writes link the hook and rename the session | done | [SPEC](SPEC.md#spec-hooks-launch-bind) |
+
 ## 1.0
 
 Stable MCP contract, complete documentation, a migration path from earlier versions, tested on three

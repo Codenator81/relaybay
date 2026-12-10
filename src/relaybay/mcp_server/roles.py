@@ -2,8 +2,9 @@
 one card, `/mcp/coordinator` for the session that plans, starts and closes cards, `/mcp/reader`
 for review and planning subagents. `/mcp` stays the full set with today's instructions.
 
-A role is a tool list and its instructions, not a permission: every endpoint shares the token,
-and a tool left out of a list still runs when a client calls it by name. Claude Code shows only
+A role is a tool list and its instructions, not a permission: with the full token a tool left out
+of a list still runs when a client calls it by name. The read-only token is the permission: on
+every endpoint it runs only `READ_TOKEN_TOOLS` (server.py `RoleServer`). Claude Code shows only
 the listed tools, so every tool a role's instructions name must be in that role's list
 (`tests/test_mcp_roles.py` checks it, and that every moment of a card's life has a listed tool).
 """
@@ -101,6 +102,43 @@ READER_TOOLS: frozenset[str] = frozenset(
         "doc_search",
     }
 )
+
+# What the read-only token may run, on every endpoint: an explicit list, never the READ
+# annotation (memory_get is READ-annotated yet counts reads) or a name prefix, so a new tool is
+# refused until it is listed here (tests/test_read_token.py).
+READ_TOKEN_TOOLS: frozenset[str] = READER_TOOLS
+# Allowed tools that write only through these arguments: the guard drops them for the read token.
+READ_TOKEN_STRIPPED: dict[str, tuple[str, ...]] = {
+    "task_context": ("session", "session_title", "hook_session"),
+}
+# Not "Read-only token: ...": the board's secret filter reads "token: <word>" as a secret.
+READ_TOKEN_STRIPPED_NOTE = (
+    "With the read-only token the session arguments were not used; nothing of yours was saved."
+)
+# Resource URIs and URI templates, and prompts, the read-only token may read (all of today's).
+READ_TOKEN_RESOURCES: frozenset[str] = frozenset(
+    {
+        "relaybay://attachments/{attachment_id}/annotated",
+        "relaybay://project/{slug}",
+        "relaybay://doc/{project}/{doc}",
+        "relaybay://rules",
+        "relaybay://rules/{project}",
+        "relaybay://schema/task",
+        "relaybay://contract",
+    }
+)
+READ_TOKEN_PROMPTS: frozenset[str] = frozenset({"start_task", "finish_stage"})
+
+
+def read_token_refusal(kind: str, name: str) -> str:
+    """The answer to the read-only token for a tool, resource or prompt it may not use. Never
+    names a token value; no "token:" either (the board's secret filter would refuse a quote)."""
+    reads = ", ".join(sorted(READ_TOKEN_TOOLS))
+    return (
+        f"The {kind} {name} is refused: this connection uses the read-only token, which runs"
+        f" only the reads {reads}. Writes and other tools need the full token. Nothing changed."
+    )
+
 
 # The coordinator gets every tool but the agent's own acceptance work on a card.
 COORDINATOR_LEFT_OUT: frozenset[str] = frozenset(

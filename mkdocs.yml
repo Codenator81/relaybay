@@ -117,3 +117,4 @@ nav:
       - Decisions (ADR):
           - HTMX + SSE front-end: adr/0001-htmx-sse.md
           - Desktop shell: adr/0002-desktop-shell.md
+          - Read-only token: adr/0003-read-only-token.md

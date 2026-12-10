@@ -326,6 +326,36 @@ async def test_writes_are_off_until_a_coordinator_turns_them_on(
         )
 
 
+async def test_file_writes_already_set_still_link_the_hook_session(
+    acme: Service, outside: Path
+) -> None:
+    """A file_writes switch that changes nothing still links the caller's hook session."""
+    hook_id = "2f9d7a10-5b3c-4e8a-a1d2-77c3e4f5a6b7"
+    path = outside / "spec.md"
+    path.write_bytes(SPEC.encode())
+    await add(acme, path)
+    same = await write(acme, "-", 1, file_writes="on", session=LEAD, hook_session=hook_id)
+    assert same.version == 1 and same.file_writable
+    linked = [r.session for r in await acme.list_sessions() if r.session.cc_session_id == hook_id]
+    assert [(s.name, s.cc_exact) for s in linked] == [(LEAD, True)]
+
+
+async def test_a_conflicting_write_with_file_writes_already_set_links_no_hook_session(
+    acme: Service, outside: Path
+) -> None:
+    """The switch changes nothing and the write is refused: the call as a whole failed, so the
+    caller's hook session is not linked."""
+    hook_id = "2f9d7a10-5b3c-4e8a-a1d2-77c3e4f5a6b7"
+    path = outside / "spec.md"
+    path.write_bytes(SPEC.encode())
+    await add(acme, path)
+    assert (await write(acme, SPEC.replace("Pay", "Pay now"), 1, session=LEAD)).version == 2
+    with pytest.raises(ConflictError):
+        await write(acme, "# Spec\n", 1, file_writes="on", session=LEAD, hook_session=hook_id)
+    linked = [r.session for r in await acme.list_sessions() if r.session.cc_session_id == hook_id]
+    assert linked == []
+
+
 async def test_upgrade_to_0054_keeps_file_documents_read_only(tmp_path: Path) -> None:
     db = tmp_path / "relaybay.sqlite"
     folder = resources.files("relaybay.db").joinpath("migrations")

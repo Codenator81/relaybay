@@ -91,8 +91,11 @@ claude mcp add --transport http --scope local relaybay http://127.0.0.1:8765/mcp
 ```
 
 Claude Code shows a session only the tools its endpoint lists. A role is not a permission: every
-endpoint shares the token, and a tool left out of a list still runs when a client calls it by name.
-What only a coordinator may do is decided by the `coordinators` setting, not by the endpoint.
+endpoint shares the token, and a tool left out of a list still runs when a client calls it by name
+with the full token. What only a coordinator may do is decided by the `coordinators` setting, not by
+the endpoint. An agent that must only read (another vendor's CLI, a reviewer you do not trust to
+write) gets the [read-only token](../connect-claude-code.md#other-agents-codex-cli) instead: with
+it, only the reader's tools run, on any endpoint.
 
 ## Coordinator mode
 

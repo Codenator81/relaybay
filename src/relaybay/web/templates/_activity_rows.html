@@ -9,7 +9,7 @@
   {%- elif project %}<a class="card-key" href="/p/{{ project }}">{{ subject }}</a>
   {%- elif subject %}<span class="card-key">{{ subject }}</span>{% endif %}
   <span class="activity-detail">{{ e|event_detail }}</span>
-  <span class="activity-actor muted">{{ e.actor }}</span>
+  <span class="activity-actor muted">{{ e.actor|shown_author }}</span>
 </li>
 {% endfor %}
 {% if more_qs %}

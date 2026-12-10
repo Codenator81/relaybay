@@ -51,8 +51,10 @@ role; the tools, the token and the board are the same:
 | `/mcp/coordinator` | the session that plans, starts, triages and closes cards | every tool but the agent's own review checklist work |
 | `/mcp/reader` | review and planning helpers (subagents) | reading tools only (`task_context` moves the caller's read position) |
 
-A role is a tool list and its instructions, not a permission: a tool left out of a list still runs
-when a client calls it by name. Claude Code, though, shows only the listed tools.
+A role is a tool list and its instructions, not a permission: with the full token a tool left out
+of a list still runs when a client calls it by name. Claude Code, though, shows only the listed
+tools. The permission is the [read-only token](#other-agents-codex-cli): with it, only the
+`/mcp/reader` tools run, on every endpoint.
 
 To give one project's sessions another role, add a `relaybay` entry in that project with local
 scope; a project or local entry replaces the user-scope entry of the same name in those sessions
@@ -72,6 +74,42 @@ After `relaybay token --rotate`, restart the server (`relaybay serve`, or **Rest
 the desktop program's tray) and update the token in the entry. When the program is the client of
 an external server (`server_mode = "external"`), `token --rotate` is refused: rotate the token
 where that server runs.
+
+### Other agents (Codex CLI)
+
+An agent that should only read the board gets the read-only token, never the full one:
+
+```bash
+relaybay token --read-only            # issues it on first use, then shows it
+relaybay token --read-only --rotate   # a new one; the old one stops working
+```
+
+It reads over MCP only: on `/mcp` and every role endpoint it runs the `/mcp/reader` tools
+(`task_get`, `task_context`, `plan_get`, `review_get`, `attachment_get`, `comments_list`,
+`decision_list`, `rules_get`, `backlog_list`, `doc_list`, `doc_outline`, `doc_get`, `doc_search`)
+and reads the resources and prompts. Every other tool is refused before it runs, and the answer
+says it needs the full token. `task_context` ignores `session`, `session_title` and `hook_session`
+with this token and saves nothing of the caller (a linked file document changed on disk may still be
+recorded, as by the document reads). The hooks, the `/api` endpoints, the board pages, `/files/…` and
+the login link do not accept it. One token covers every project, and the agent reads what the board
+holds, report text included.
+
+The server reads the token when it starts: after issuing or rotating it, restart the server (the
+desktop program's **Settings → Read-only token** issues, shows and rotates it and restarts the
+server itself). Rotating it leaves the full token alone, and `relaybay token --rotate` leaves it
+alone too. With an external server, issue it where that server runs.
+
+Codex CLI reads MCP servers from `~/.codex/config.toml`; the token stays in an environment
+variable that the entry names (`relaybay token --read-only` prints this block with your URL):
+
+```toml
+[mcp_servers.relaybay]
+url = "http://127.0.0.1:8765/mcp/reader"
+bearer_token_env_var = "RELAYBAY_READ_TOKEN"
+```
+
+Set `RELAYBAY_READ_TOKEN` to the token in the environment Codex starts from. Another MCP client
+connects to the same URL with the header `Authorization: Bearer <read-only token>`.
 
 ## 2. Tell the agent when to use it
 

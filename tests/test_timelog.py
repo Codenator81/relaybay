@@ -245,6 +245,16 @@ async def test_the_same_mark_within_a_minute_is_one_row(svc: Service) -> None:
     assert events[0].payload["mark_kind"] == "start"
 
 
+async def test_the_same_mark_again_still_links_the_hook_session(svc: Service) -> None:
+    """A mark that writes nothing still links the caller's hook session, as other writes do."""
+    hook_id = "2f9d7a10-5b3c-4e8a-a1d2-77c3e4f5a6b7"
+    await svc.mark_time("start", label="email", session="coord")
+    again = await svc.mark_time("start", label="email", session="coord", hook_session=hook_id)
+    assert not again.created
+    linked = [r.session for r in await svc.list_sessions() if r.session.cc_session_id == hook_id]
+    assert [(s.name, s.cc_exact) for s in linked] == [("coord", True)]
+
+
 async def test_working_on_this_now_starts_switches_or_does_nothing(svc: Service) -> None:
     started = await svc.mark_time("now", task="acme-shop-1", actor="board")
     assert started.created and started.mark.kind == "start"

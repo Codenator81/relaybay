@@ -26,6 +26,7 @@ from relaybay.domain.doc_index import (
     size_label,
 )
 from relaybay.domain.environments import PolicyProposal
+from relaybay.domain.hooks import shown_author
 from relaybay.domain.memory import (
     STRONG_MATCH,
     Document,
@@ -133,7 +134,7 @@ def tracker_entry_line(entry: TrackerEntry) -> str:
 def report_line(report: Report) -> str:
     head = " · ".join(x for x in (report.state, report.size) if x)
     prefix = f"{head} · " if head else ""
-    return f"{prefix}{report.summary} ({report.author}, {age(report.created_at)})"
+    return f"{prefix}{report.summary} ({shown_author(report.author)}, {age(report.created_at)})"
 
 
 # Whether `require_tracker_log` applies to a task (only in a project that keeps a tracker).
@@ -308,7 +309,7 @@ def annotation_lines(annotations: list[Annotation]) -> list[str]:
         if a.kind != "pin":
             continue
         lines.append(f"    pin {pin_line(a)}")
-        lines.extend(f"      {r.author}: {r.body_md}" for r in a.replies)
+        lines.extend(f"      {shown_author(r.author)}: {r.body_md}" for r in a.replies)
     shapes = [shape_line(a) for a in annotations if a.kind != "pin"]
     if shapes:
         lines.append("    also marked: " + "; ".join(shapes))
@@ -681,7 +682,8 @@ def document(
     )
     head = (
         f"<!-- {doc.project_slug}/{doc.slug}{part} · {doc.kind} · {current} · by"
-        f" {doc.author} · pass base_version={doc.version} to doc_update{link} -->"
+        f" {doc.author and shown_author(doc.author)} · pass base_version={doc.version}"
+        f" to doc_update{link} -->"
     )
     anchors = [s.anchor for s in sections(doc.body)] if not section else []
     tail = [f"\n<!-- sections: {', '.join(anchors)} -->"] if anchors else []
@@ -730,7 +732,7 @@ def document_history(doc: Document, versions: list[DocumentVersion], diff: list[
     for v in versions:
         part = f" #{v.section}" if v.section else ""
         lines.append(
-            f"- v{v.version} {v.created_at[:16]}Z by {v.author}{part}: {v.reason}"
+            f"- v{v.version} {v.created_at[:16]}Z by {shown_author(v.author)}{part}: {v.reason}"
             f" ({v.size} chars, from v{v.base_version})"
         )
     if diff:
@@ -945,9 +947,9 @@ def file_history(doc: Document, events: list[Event]) -> str:
     for e in events:
         p = e.payload
         if p.get("created"):
-            what = f"added by {e.actor}: {p.get('reason') or ''}".rstrip(": ")
+            what = f"added by {shown_author(e.actor)}: {p.get('reason') or ''}".rstrip(": ")
         elif p.get("file_writes") and not p.get("hash_after"):
-            what = f"writes through relaybay turned {p['file_writes']} by {e.actor}"
+            what = f"writes through relaybay turned {p['file_writes']} by {shown_author(e.actor)}"
         else:
             parts = [f"{k} {', '.join(p[k])}" for k in ("added", "removed", "changed") if p.get(k)]
             what = f"changed: {p.get('sections_changed', 0)} section(s)" + (
@@ -956,7 +958,7 @@ def file_history(doc: Document, events: list[Event]) -> str:
             if p.get("outside"):
                 what += " outside relaybay"
             elif p.get("reason"):
-                what += f" by {e.actor}: {p['reason']}"
+                what += f" by {shown_author(e.actor)}: {p['reason']}"
         before = f"{p['hash_before'][:12]} → " if p.get("hash_before") else ""
         after = (p.get("hash_after") or "")[:12]
         lines.append(f"- {e.ts[:16]}Z {what} · hash {before}{after}")
@@ -999,7 +1001,8 @@ def note(n: MemoryNote) -> str:
     valid_to = f" to {n.valid_to[:10]}" if n.valid_to else ""
     lines = [
         f"# Note #{n.id}: {n.title}",
-        f"- scope: {n.scope} ({where}) · kind: {n.kind} · version {n.version} · by {n.author}",
+        f"- scope: {n.scope} ({where}) · kind: {n.kind} · version {n.version}"
+        f" · by {shown_author(n.author)}",
         f"- recorded {n.recorded_at[:16]}Z · valid from {n.valid_from[:10]}{valid_to}",
     ]
     if n.superseded_by is not None:
@@ -1265,7 +1268,7 @@ def comments(task: Task, items: list[Comment], unread_only: bool = False) -> str
         return f"No {'unread ' if unread_only else ''}comments on **{task.key}**."
     lines = [f"# Comments on {task.key} (oldest first)"]
     for c in items:
-        who = "owner" if c.from_owner else c.author
+        who = "owner" if c.from_owner else shown_author(c.author)
         if c.author_kind == "external":
             who = f"external via {c.author}"
         lines.append(f"\n## #{c.id} {who} · {comment_marks(c)}\n{c.body_md}")
@@ -1598,7 +1601,9 @@ def events(items: list[Event], since_id: int) -> str:
     lines = []
     for e in items:
         key, detail = event_subject(e), event_detail(e)
-        lines.append(f"- #{e.id} {e.ts[:19]}Z {e.kind} {key} {detail} ({e.actor})".rstrip())
+        lines.append(
+            f"- #{e.id} {e.ts[:19]}Z {e.kind} {key} {detail} ({shown_author(e.actor)})".rstrip()
+        )
     lines.append(f"\nNext call: events_since(since_id={items[-1].id})")
     return "\n".join(lines)
 
@@ -1612,7 +1617,7 @@ def audit(items: list[Event], days: int) -> str:
     for e in items:
         p = e.payload
         parts = [
-            e.actor,
+            shown_author(e.actor),
             f"{p.get('project')}/{p.get('environment')}",
             str(p.get("tool")),
             f"`{p.get('command') or ''}`",

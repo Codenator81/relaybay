@@ -172,6 +172,12 @@ def test_settings_form_validates_and_saves(tmp_path: Path) -> None:
     assert load_desktop_settings(tmp_path) == after
     html = page_html()
     assert "/*APP_CSS*/" not in html and "--accent" in html
+    # The read-only panel: rotation is offered again on success and refreshed after a save.
+    assert '$("reader_rotate").hidden = false;' in html
+    assert "if (result.ok) await showReader(result.reader);" in html
+    # A rotation confirmation asked before a Save or a refresh does not survive it.
+    reader = html.split("async function showReader(", 1)[1].split("\n}\n", 1)[0]
+    assert "readerConfirm = false;" in reader
 
 
 def test_relative_data_dir_is_refused(tmp_path: Path) -> None:
@@ -218,8 +224,12 @@ def test_settings_form_warns_about_clear_text(tmp_path: Path) -> None:
     class Controller:
         config_dir = tmp_path
         desktop = DesktopSettings()
+        external = True
 
         def set_autostart(self, on: bool) -> None:
+            pass
+
+        def load(self) -> None:
             pass
 
         def restart_async(self) -> None:
@@ -306,3 +316,152 @@ def test_healthz_skips_the_proxy_only_for_loopback(monkeypatch: pytest.MonkeyPat
     server_thread.healthz("https://board.example.lan")
     assert len(seen[0]) == 1 and isinstance(seen[0][0], ProxyHandler)
     assert seen[1] == ()
+
+
+def test_read_only_token_command_in_external_mode(
+    tmp_path: Path, desktop_config_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    save_desktop_settings(
+        desktop_config_dir, DesktopSettings(server_mode="external", server_url="http://b.lan:1")
+    )
+    for rotate in ([], ["--rotate"]):
+        assert cli.main(["token", "--read-only", "--home", str(tmp_path), *rotate]) == 2
+    assert "issue" not in capsys.readouterr().out
+    assert not (tmp_path / "read-token").exists()
+
+
+def test_settings_form_issues_shows_and_rotates_the_read_only_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from relaybay.desktop import settings_window
+    from relaybay.desktop.settings_window import SettingsApi
+    from relaybay.security import load_or_create_token, token_id
+
+    monkeypatch.setattr(settings_window, "healthz", lambda url: None)
+
+    restarts: list[int] = []
+    settings = load_settings(home=tmp_path, environ={})
+    full = load_or_create_token(settings.token_path)
+
+    class Controller:
+        config_dir = tmp_path
+        desktop = DesktopSettings()
+
+        def __init__(self) -> None:
+            self.settings = settings
+            self.external = False
+
+        def restart_async(self) -> None:
+            restarts.append(1)
+
+    controller = Controller()
+    api = SettingsApi(controller)
+    info = api.read_token_info()
+    assert info == {
+        "ok": True,
+        "issued": False,
+        "holds_full": False,
+        "id": "",
+        "url": "http://127.0.0.1:8765/mcp/reader",
+    }
+    assert not api.read_token_reveal()["ok"]
+    assert api.read_token_rotate()["ok"] and restarts == [1]
+    read = settings.read_token_path.read_text(encoding="utf-8").strip()
+    info = api.read_token_info()
+    never_the_value = read not in str(info) and full not in str(info)
+    assert never_the_value and info["issued"] and info["id"] == token_id(read)
+    shown = api.read_token_reveal()
+    assert shown["ok"] and shown["token"] == read
+    asked = api.read_token_rotate()
+    unchanged = settings.read_token_path.read_text(encoding="utf-8").strip() == read
+    assert asked["confirm"] and not asked["ok"] and unchanged and restarts == [1]
+    assert api.read_token_rotate(confirmed=True)["ok"] and restarts == [1, 1]
+    rotated = settings.read_token_path.read_text(encoding="utf-8").strip() != read
+    assert rotated and settings.token_path.read_text(encoding="utf-8").strip() == full
+
+    settings.read_token_path.write_text(full + "\n", encoding="utf-8")
+    info = api.read_token_info()
+    revealed = api.read_token_reveal()
+    hidden = full not in str(info) and full not in str(revealed)
+    assert hidden and not info["issued"] and info["holds_full"]
+    assert not revealed["ok"] and "holds the full token" in revealed["message"]
+    assert api.read_token_rotate()["ok"] and restarts == [1, 1, 1]
+    own = settings.read_token_path.read_text(encoding="utf-8").strip() != full
+    assert own and not api.read_token_info()["holds_full"]
+
+    controller.external = True
+    refused = api.read_token_rotate(confirmed=True)
+    assert not refused["ok"] and "external server" in refused["message"]
+    assert restarts == [1, 1, 1]
+
+
+def test_settings_form_never_reveals_an_old_full_token_the_server_still_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from relaybay.desktop import settings_window
+    from relaybay.desktop.settings_window import SettingsApi
+    from relaybay.security import load_or_create_token, rotate_token, token_id
+
+    settings = load_settings(home=tmp_path, environ={})
+    old = load_or_create_token(settings.token_path)
+    settings.read_token_path.write_text(old + "\n", encoding="utf-8")
+    rotate_token(settings.token_path)
+    # The full token was rotated without a restart: the running server still accepts the old one.
+    monkeypatch.setattr(settings_window, "healthz", lambda url: {"token_id": token_id(old)})
+
+    class Controller:
+        config_dir = tmp_path
+        desktop = DesktopSettings()
+        external = False
+
+        def __init__(self) -> None:
+            self.settings = settings
+
+        def restart_async(self) -> None:
+            pass
+
+    api = SettingsApi(Controller())
+    info = api.read_token_info()
+    revealed = api.read_token_reveal()
+    hidden = old not in str(info) and old not in str(revealed)
+    assert hidden and info["holds_full"] and not info["issued"]
+    assert not revealed["ok"] and "full token" in revealed["message"]
+
+
+def test_settings_save_returns_the_read_only_panel_of_the_saved_settings(
+    tmp_path: Path, desktop_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from relaybay.desktop import settings_window
+    from relaybay.desktop.app import DesktopController
+    from relaybay.desktop.settings_window import SettingsApi
+    from relaybay.security import rotate_token, token_id
+
+    monkeypatch.setattr(settings_window, "healthz", lambda url: None)
+    first, second = tmp_path / "a", tmp_path / "b"
+    read_a = rotate_token(first / "read-token")
+    read_b = rotate_token(second / "read-token")
+    save_desktop_settings(desktop_config_dir, DesktopSettings(data_dir=first))
+    controller = DesktopController(desktop_config_dir)
+    controller.load()
+    restarts: list[int] = []
+    # The restart runs later on its own thread: the panel must not wait for it.
+    monkeypatch.setattr(controller, "restart_async", lambda: restarts.append(1))
+    monkeypatch.setattr(controller, "set_autostart", lambda on: None)
+    api = SettingsApi(controller)
+    assert api.read_token_info()["id"] == token_id(read_a)
+
+    moved = api.save({"server_mode": "embedded", "data_dir": str(second)})
+    assert moved["ok"] and restarts == [1]
+    assert moved.get("reader", {}).get("id") == token_id(read_b)
+    assert api.read_token_info()["id"] == token_id(read_b)
+
+    external = api.save(
+        {"server_mode": "external", "server_url": "http://127.0.0.1:9", "token": "t"}
+    )
+    assert external["ok"] and restarts == [1, 1]
+    reader = external.get("reader", {})
+    assert not reader.get("ok", True) and "external server" in reader.get("message", "")
+
+    back = api.save({"server_mode": "embedded", "data_dir": str(second)})
+    assert back["ok"] and restarts == [1, 1, 1]
+    assert back.get("reader", {}).get("id") == token_id(read_b)

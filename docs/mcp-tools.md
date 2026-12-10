@@ -9,6 +9,13 @@ Role endpoints list a smaller set with instructions for one role: `/mcp/agent` (
 one card), `/mcp/coordinator` and `/mcp/reader` (review and planning helpers); `/mcp` is the full
 set. See [Tool sets by role](connect-claude-code.md#tool-sets-by-role).
 
+The [read-only token](connect-claude-code.md#other-agents-codex-cli) (`relaybay token --read-only`)
+runs only the `/mcp/reader` tools, on every endpoint, and reads the resources and prompts; any other
+tool is refused before it runs with an error that names it and ends `Nothing changed.`.
+`task_context` ignores its `session`, `session_title` and `hook_session` with that token and saves
+nothing of the caller; a linked file document changed on disk may still be recorded, as by the
+document reads ([SPEC](SPEC.md#spec-read-token)).
+
 ## Server instructions
 
 The server's MCP `instructions` (sent once when a session connects) are a short working contract in four parts, by when they apply. **At the start**: read `task_context` of your card (no card: `project_digest`; the whole board: `portfolio_digest`; more on a project: `project_snapshot`, whose first line names the rules); create a missing card with `task_create` and give it an area (the part of the project it is about; reuse a name from the project's areas, add one only when none fits); pass `session` (your `local_` id with `session_title`, else a name) and `hook_session` on writes; plan every task with `plan_set` (2-5 steps) and keep the Claude Code todo (TaskCreate / TaskUpdate). **While you work**: update `next_step`, `waiting_on` (only who acts next) and `progress` on every stage change and report; mark plan steps with `plan_step_update`, new work is `plan_step_add`; answer owner comments with `comment_add` or `comment_ack`; record decisions with `decision_add` and findings outside the task with `backlog_add`; read large documents by `doc_outline` and `doc_get` of a section. **At the end**: `report_add` with the configured first line, states and sizes (from the effective global rules); finished work goes to done, and review only when the owner wants a step-by-step acceptance (`review_steps_set`, `attach_file`). **Always**: fix what a `Warning (rules)` line names and re-read the rules on `rules updated to vN` (changes through `rules_propose`); `task_update(fields=…)` for fields a cached schema lacks; hosts and access come from the project's own notes, never paste secrets; a guard stop says why (`policy_get`, `policy_propose`).

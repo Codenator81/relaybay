@@ -12,6 +12,7 @@ import sys
 import time
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
@@ -31,7 +32,13 @@ from relaybay.machine_setup import (
     run_check,
     write_change,
 )
-from relaybay.security import load_or_create_token, rotate_token, token_id
+from relaybay.security import (
+    is_full_token,
+    load_or_create_token,
+    load_read_token,
+    rotate_token,
+    token_id,
+)
 
 # `relaybay hook` imports the forwarder late: its 2 s budget counts from here instead.
 STARTED = time.monotonic()
@@ -59,6 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
     token = sub.add_parser("token", help="Print the access token and how to connect Claude Code.")
     token.add_argument("--home", type=Path, help="Data directory.")
     token.add_argument("--rotate", action="store_true", help="Generate a new token.")
+    token.add_argument(
+        "--read-only",
+        action="store_true",
+        help="The read-only token for other agents (MCP reads only, at /mcp/reader); issued on"
+        " first use, a new one with --rotate.",
+    )
 
     setup = sub.add_parser(
         "setup", help="Connect Claude Code on this machine: hooks in user settings, MCP check."
@@ -265,16 +278,85 @@ def _mcp_add_command(settings: Settings, token: str) -> str:
     )
 
 
-def running_token_id(settings: Settings) -> str | None:
-    """`token_id` reported by a server already listening on the configured port, if any."""
+def running_health(settings: Settings) -> dict[str, Any] | None:
+    """`/healthz` of a server already listening on the configured port, if any."""
     opener = build_opener(ProxyHandler({}))  # localhost: never go through a system proxy
     try:
         with opener.open(f"{settings.base_url}/healthz", timeout=1) as response:
             data = json.load(response)
     except (URLError, OSError, ValueError):
         return None
-    value = data.get("token_id") if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def running_token_id(settings: Settings) -> str | None:
+    """`token_id` reported by a server already listening on the configured port, if any."""
+    value = (running_health(settings) or {}).get("token_id")
     return value if isinstance(value, str) else None
+
+
+def codex_config(settings: Settings) -> list[str]:
+    """Codex CLI's entry for `~/.codex/config.toml`: the token itself stays in the environment
+    variable it names."""
+    return [
+        "[mcp_servers.relaybay]",
+        f'url = "{settings.base_url}/mcp/reader"',
+        'bearer_token_env_var = "RELAYBAY_READ_TOKEN"',
+    ]
+
+
+def cmd_read_token(settings: Settings, rotate: bool) -> int:
+    """`relaybay token --read-only`: issue, show or rotate the read-only token. The full token
+    and its file are never touched."""
+    if settings.external_url:
+        print(
+            f"relaybay token: the read-only token belongs to the external server"
+            f" {settings.base_url}; run 'relaybay token --read-only' there.",
+            file=sys.stderr,
+        )
+        return 2
+    path = settings.read_token_path
+    read = None if rotate else load_read_token(path)
+    health = running_health(settings)
+    running_id = (health or {}).get("token_id")
+    if read is not None and is_full_token(
+        read, settings.token_path, running_id if isinstance(running_id, str) else None
+    ):
+        print(
+            f"relaybay token: {path} holds the full token (or the one the running server still"
+            " accepts), so the server ignores it; run 'relaybay token --read-only --rotate' for"
+            " a token of its own.",
+            file=sys.stderr,
+        )
+        return 2
+    issued = read is None
+    if read is None:
+        read = rotate_token(path)
+    print(read)
+    print()
+    print(f"Data folder: {settings.home}")
+    if health is not None and health.get("read_token_id") != token_id(read):
+        print(
+            f"WARNING: the server on {settings.base_url} has not loaded this read-only token"
+            " (issued or rotated after it started, or another data folder): restart it.",
+            file=sys.stderr,
+        )
+    print()
+    print("It reads the board over MCP only: the tools of /mcp/reader, on any /mcp endpoint.")
+    print("Connect Codex CLI (~/.codex/config.toml), with RELAYBAY_READ_TOKEN set to the token:")
+    for line in codex_config(settings):
+        print(f"  {line}")
+    print(
+        f"Another MCP client: {settings.base_url}/mcp/reader with the header"
+        " 'Authorization: Bearer <the token>'."
+    )
+    if issued:
+        print()
+        print(
+            "A new read-only token: restart the server (the desktop program: tray, Restart"
+            " server) and update the agents that use it."
+        )
+    return 0
 
 
 def cmd_token(settings: Settings, rotate: bool) -> int:
@@ -645,5 +727,7 @@ def main(argv: list[str] | None = None) -> int:
     if command == "export":
         return cmd_export(settings, args)
     if command == "token":
+        if args.read_only:
+            return cmd_read_token(settings, args.rotate)
         return cmd_token(settings, args.rotate)
     return cmd_serve(settings, getattr(args, "reload", False))
